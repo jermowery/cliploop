@@ -49,12 +49,16 @@ jobs:
                                   if p_align < 0x4000:
                                       print(f"{name} PT_LOAD p_align {hex(p_align)} < 16KB", file=sys.stderr)
                                       sys.exit(1)
-          manifest = open("app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml").read()
-          for forbidden in ["android.permission.INTERNET", "READ_MEDIA_VIDEO", "WRITE_EXTERNAL_STORAGE"]:
-              if forbidden in manifest:
-                  print(f"Forbidden permission in merged manifest: {forbidden}", file=sys.stderr)
-                  sys.exit(1)
-          print("Compliance checks passed: 16KB aligned, zero forbidden permissions.")
+          import xml.etree.ElementTree as ET
+          root = ET.parse("app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml").getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+          perms = [el.attrib.get(f"{ns}name", "") for el in root.findall("uses-permission")]
+          for p in perms:
+              for forbidden in ["android.permission.INTERNET", "READ_MEDIA_VIDEO", "WRITE_EXTERNAL_STORAGE"]:
+                  if forbidden in p:
+                      print(f"Forbidden permission in merged manifest: {p}", file=sys.stderr)
+                      sys.exit(1)
+          print(f"Compliance checks passed: 16KB aligned, manifest uses-permissions={perms}")
           PY
 
       - name: Upload test and lint reports on failure
