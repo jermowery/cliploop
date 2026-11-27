@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dev.mowery.cliploop.conversion.android
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.Build
+import dev.mowery.cliploop.conversion.gif.GifEncoder
+import dev.mowery.cliploop.conversion.util.GeometryUtils
+import dev.mowery.cliploop.conversion.webp.WebpAnimFrame
+import dev.mowery.cliploop.conversion.webp.WebpAnimMuxer
+import dev.mowery.cliploop.model.ConversionProgress
+import dev.mowery.cliploop.model.ConversionResult
+import dev.mowery.cliploop.model.ConversionSettings
+import dev.mowery.cliploop.model.OutputFormat
+import dev.mowery.cliploop.model.VideoMetadata
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+import kotlin.math.roundToInt
+
+/** Converts a video described by [VideoMetadata] according to [ConversionSettings]. */
+interface VideoConverter {
+    suspend fun convert(
+        metadata: VideoMetadata,
+        settings: ConversionSettings,
+        onProgress: (ConversionProgress) -> Unit,
+    ): ConversionResult
+}
+
+/**
+ * Pure Kotlin + Android Framework implementation of [VideoConverter].
+ * Produces Animated GIF, Animated WebP, and WebM files inside `cacheDir/converted/`.
+ */
+class AndroidVideoConverter(
+    private val context: Context,
+) : VideoConverter {
+
+    private val webmTranscoder = WebmTranscoder(context)
+
+    override suspend fun convert(
+        metadata: VideoMetadata,
+        settings: ConversionSettings,
+        onProgress: (ConversionProgress) -> Unit,
+    ): ConversionResult = withContext(Dispatchers.Default) {
+        val validSettings = settings.validated(metadata.durationMs)
+        val outputDir = File(context.cacheDir, "converted").apply { mkdirs() }
+        pruneOldOutputs(outputDir)
+
+        val baseName = metadata.displayName
+            .substringBeforeLast('.')
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .take(40)
+            .ifBlank { "cliploop" }
+        val outputFile = File(
+            outputDir,
+            "${baseName}_${UUID.randomUUID().toString().take(8)}.${validSettings.format.fileExtension}",
+        )
+
+        when (validSettings.format) {
+            OutputFormat.GIF -> convertToGif(metadata, validSettings, outputFile, onProgress)
+            OutputFormat.WEBP -> convertToWebp(metadata, validSettings, outputFile, onProgress)
+            OutputFormat.WEBM -> webmTranscoder.transcode(metadata, validSettings, outputFile, onProgress)
+        }
+    }
+
+    private suspend fun convertToGif(
+        metadata: VideoMetadata,
+        settings: ConversionSettings,
+        outputFile: File,
+        onProgress: (ConversionProgress) -> Unit,
+    ): ConversionResult {
+        val (targetWidth, targetHeight) = GeometryUtils.computeScaledDimensions(
+            sourceWidth = metadata.width,
+            sourceHeight = metadata.height,
+            rotationDegrees = metadata.rotationDegrees,
+            maxDimensionPx = settings.maxDimensionPx,
+            alignment = 2,
+        )
+        val timestampsUs = GeometryUtils.computeSampleTimestampsUs(
+            startMs = settings.startMs,
+            endMs = settings.endMs,
+            fps = settings.fps,
+        )
+        val delayMs = (1000.0 / settings.fps.toDouble()).roundToInt().coerceAtLeast(20)
+        val argbPixels = IntArray(targetWidth * targetHeight)
+
+        try {
+            BufferedOutputStream(FileOutputStream(outputFile), 64 * 1024).use { out ->
+                val encoder = GifEncoder(
+                    output = out,
+                    canvasWidth = targetWidth,
+                    canvasHeight = targetHeight,
+                    loopCount = settings.loopCount,
+                )
+                VideoFrameExtractor.extractFrames(
+                    context = context,
+                    uri = metadata.uri,
+                    timestampsUs = timestampsUs,
+                    targetWidth = targetWidth,
+                    targetHeight = targetHeight,
+                ) { index, total, bitmap ->
+                    currentCoroutineContext().ensureActive()
+                    bitmap.getPixels(argbPixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
+                    encoder.addFrame(
+                        argb = argbPixels,
+                        width = targetWidth,
+                        height = targetHeight,
+                        delayMs = delayMs,
+                        dither = settings.dither,
+                    )
+                    onProgress(
+                        ConversionProgress(
+                            currentFrame = index + 1,
+                            totalFrames = total,
+                            statusText = "Encoding GIF frame ${index + 1} of $total",
+                        ),
+                    )
+                }
+                encoder.finish()
+            }
+
+            return ConversionResult(
+                file = outputFile,
+                format = OutputFormat.GIF,
+                width = targetWidth,
+                height = targetHeight,
+                frameCount = timestampsUs.size,
+                durationMs = (settings.endMs - settings.startMs).coerceAtLeast(100L),
+                fileSizeBytes = outputFile.length(),
+            )
+        } catch (t: Throwable) {
+            runCatching { outputFile.delete() }
+            throw t
+        }
+    }
+
+    private suspend fun convertToWebp(
+        metadata: VideoMetadata,
+        settings: ConversionSettings,
+        outputFile: File,
+        onProgress: (ConversionProgress) -> Unit,
+    ): ConversionResult {
+        val (targetWidth, targetHeight) = GeometryUtils.computeScaledDimensions(
+            sourceWidth = metadata.width,
+            sourceHeight = metadata.height,
+            rotationDegrees = metadata.rotationDegrees,
+            maxDimensionPx = settings.maxDimensionPx,
+            alignment = 2,
+        )
+        val timestampsUs = GeometryUtils.computeSampleTimestampsUs(
+            startMs = settings.startMs,
+            endMs = settings.endMs,
+            fps = settings.fps,
+        )
+        val frameDurationMs = (1000.0 / settings.fps.toDouble()).roundToInt().coerceAtLeast(16)
+        val compressFormat = resolveWebpCompressFormat(settings.losslessWebp)
+        val compressQuality = if (settings.losslessWebp) 100 else settings.quality
+        val frames = ArrayList<WebpAnimFrame>(timestampsUs.size)
+
+        try {
+            VideoFrameExtractor.extractFrames(
+                context = context,
+                uri = metadata.uri,
+                timestampsUs = timestampsUs,
+                targetWidth = targetWidth,
+                targetHeight = targetHeight,
+            ) { index, total, bitmap ->
+                currentCoroutineContext().ensureActive()
+                val singleFrameOut = ByteArrayOutputStream(32 * 1024)
+                check(bitmap.compress(compressFormat, compressQuality, singleFrameOut)) {
+                    "Bitmap.compress failed for WebP frame ${index + 1}"
+                }
+                val extracted = WebpAnimMuxer.extractFrameBitstream(singleFrameOut.toByteArray())
+                frames.add(WebpAnimFrame(bitstream = extracted, durationMs = frameDurationMs))
+                onProgress(
+                    ConversionProgress(
+                        currentFrame = index + 1,
+                        totalFrames = total,
+                        statusText = "Encoding WebP frame ${index + 1} of $total",
+                    ),
+                )
+            }
+
+            onProgress(
+                ConversionProgress(
+                    currentFrame = timestampsUs.size,
+                    totalFrames = timestampsUs.size,
+                    statusText = "Muxing Animated WebP...",
+                ),
+            )
+            BufferedOutputStream(FileOutputStream(outputFile), 64 * 1024).use { out ->
+                WebpAnimMuxer.mux(
+                    canvasWidth = targetWidth,
+                    canvasHeight = targetHeight,
+                    loopCount = settings.loopCount,
+                    frames = frames,
+                    output = out,
+                )
+            }
+
+            return ConversionResult(
+                file = outputFile,
+                format = OutputFormat.WEBP,
+                width = targetWidth,
+                height = targetHeight,
+                frameCount = timestampsUs.size,
+                durationMs = (settings.endMs - settings.startMs).coerceAtLeast(100L),
+                fileSizeBytes = outputFile.length(),
+            )
+        } catch (t: Throwable) {
+            runCatching { outputFile.delete() }
+            throw t
+        }
+    }
+
+    private fun resolveWebpCompressFormat(lossless: Boolean): Bitmap.CompressFormat {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (lossless) Bitmap.CompressFormat.WEBP_LOSSLESS else Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+    }
+
+    private fun pruneOldOutputs(dir: File) {
+        val files = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
+        val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        files.forEachIndexed { index, file ->
+            if (index >= 10 || file.lastModified() < cutoff) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+}

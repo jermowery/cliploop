@@ -1,0 +1,22 @@
+# Gradle & Android build artifacts
+*.iml
+.gradle/
+**/build/
+/captures
+.externalNativeBuild
+.cxx
+
+# Local environment & signing secrets
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pepk
+play-service-account.json
+*-service-account.json
+
+# IDE & OS
+/.idea/
+.DS_Store
+Thumbs.db

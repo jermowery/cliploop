@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests and lint
+        run: ./gradlew testDebugUnitTest lintDebug --stacktrace
+
+      - name: Build debug APK and release AAB
+        run: ./gradlew assembleDebug bundleRelease --stacktrace
+
+      - name: Verify Play Store compliance (16 KB ELF alignment and zero sensitive permissions)
+        run: |
+          python3 - <<'PY'
+          import zipfile, struct, sys
+          with zipfile.ZipFile("app/build/outputs/bundle/release/app-release.aab") as z:
+              for name in z.namelist():
+                  if name.endswith(".so"):
+                      if not name.endswith("/libandroidx.graphics.path.so"):
+                          print(f"Unexpected native library: {name}", file=sys.stderr)
+                          sys.exit(1)
+                      data = z.read(name)
+                      if data[:4] == b"\x7fELF" and data[4] == 2:
+                          e_phoff = struct.unpack_from("<Q", data, 32)[0]
+                          e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+                          for i in range(e_phnum):
+                              off = e_phoff + i * e_phentsize
+                              if struct.unpack_from("<I", data, off)[0] == 1:
+                                  p_align = struct.unpack_from("<Q", data, off + 48)[0]
+                                  if p_align < 0x4000:
+                                      print(f"{name} PT_LOAD p_align {hex(p_align)} < 16KB", file=sys.stderr)
+                                      sys.exit(1)
+          manifest = open("app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml").read()
+          for forbidden in ["android.permission.INTERNET", "READ_MEDIA_VIDEO", "WRITE_EXTERNAL_STORAGE"]:
+              if forbidden in manifest:
+                  print(f"Forbidden permission in merged manifest: {forbidden}", file=sys.stderr)
+                  sys.exit(1)
+          print("Compliance checks passed: 16KB aligned, zero forbidden permissions.")
+          PY
+
+      - name: Upload test and lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-and-lint-reports
+          path: |
+            app/build/reports/
+            app/build/test-results/

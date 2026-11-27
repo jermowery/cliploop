@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dev.mowery.cliploop.ui
+
+import android.graphics.Bitmap
+import android.net.Uri
+import dev.mowery.cliploop.conversion.android.VideoConverter
+import dev.mowery.cliploop.conversion.android.VideoMetadataSource
+import dev.mowery.cliploop.model.ConversionProgress
+import dev.mowery.cliploop.model.ConversionResult
+import dev.mowery.cliploop.model.ConversionSettings
+import dev.mowery.cliploop.model.OutputFormat
+import dev.mowery.cliploop.model.VideoMetadata
+import dev.mowery.cliploop.storage.GallerySaver
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MainViewModelTest {
+
+    private val testDispatcher = UnconfinedTestDispatcher()
+
+    private class FakeMetadataSource : VideoMetadataSource {
+        var shouldFail = false
+        override suspend fun extractMetadata(uri: Uri): VideoMetadata {
+            if (shouldFail) throw IllegalStateException("Corrupt video")
+            return VideoMetadata(
+                uri = uri,
+                displayName = "sample.mp4",
+                durationMs = 4_000L,
+                width = 1920,
+                height = 1080,
+                rotationDegrees = 0,
+                frameRate = 30f,
+                hasAudio = true,
+                fileSizeBytes = 2_000_000L,
+            )
+        }
+
+        override suspend fun extractPreviewThumbnail(uri: Uri, timeUs: Long, maxWidth: Int): Bitmap? = null
+    }
+
+    private class FakeVideoConverter : VideoConverter {
+        var gate: CompletableDeferred<Unit>? = null
+        var failWith: Throwable? = null
+
+        override suspend fun convert(
+            metadata: VideoMetadata,
+            settings: ConversionSettings,
+            onProgress: (ConversionProgress) -> Unit,
+        ): ConversionResult {
+            onProgress(ConversionProgress(1, 2, "Working..."))
+            gate?.await()
+            failWith?.let { throw it }
+            return ConversionResult(
+                file = File("/tmp/fake.${settings.format.fileExtension}"),
+                format = settings.format,
+                width = 480,
+                height = 270,
+                frameCount = 24,
+                durationMs = settings.endMs - settings.startMs,
+                fileSizeBytes = 123_456L,
+            )
+        }
+    }
+
+    private class FakeGallerySaver : GallerySaver {
+        var saveCount = 0
+        override suspend fun save(result: ConversionResult): Uri {
+            saveCount++
+            return Uri.parse("content://media/external/images/media/$saveCount")
+        }
+    }
+
+    private lateinit var metadataSource: FakeMetadataSource
+    private lateinit var videoConverter: FakeVideoConverter
+    private lateinit var gallerySaver: FakeGallerySaver
+    private lateinit var viewModel: MainViewModel
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        metadataSource = FakeMetadataSource()
+        videoConverter = FakeVideoConverter()
+        gallerySaver = FakeGallerySaver()
+        viewModel = MainViewModel(
+            metadataSource = metadataSource,
+            videoConverter = videoConverter,
+            gallerySaver = gallerySaver,
+            gplLicenseLoader = { "GNU GENERAL PUBLIC LICENSE Version 3" },
+        )
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun selectingVideo_populatesEditorAndSwitchesFormatsCleanly() = runTest {
+        viewModel.onVideoSelected(Uri.parse("content://media/video/1"))
+        val editorState = viewModel.uiState.value
+        assertEquals(ScreenStage.EDITOR, editorState.stage)
+        assertEquals(OutputFormat.GIF, editorState.settings?.format)
+
+        viewModel.onFormatSelected(OutputFormat.WEBP)
+        assertEquals(OutputFormat.WEBP, viewModel.uiState.value.settings?.format)
+        assertEquals(15, viewModel.uiState.value.settings?.fps)
+
+        viewModel.onFormatSelected(OutputFormat.WEBM)
+        assertEquals(OutputFormat.WEBM, viewModel.uiState.value.settings?.format)
+        assertEquals(24, viewModel.uiState.value.settings?.fps)
+    }
+
+    @Test
+    fun conversionSuccessAndSaveToGallery_updatesResultAndSavedUri() = runTest {
+        viewModel.onVideoSelected(Uri.parse("content://media/video/2"))
+        viewModel.onFormatSelected(OutputFormat.WEBP)
+        viewModel.startConversion()
+
+        val resultState = viewModel.uiState.value
+        assertEquals(ScreenStage.RESULT, resultState.stage)
+        assertNotNull(resultState.result)
+        assertEquals(OutputFormat.WEBP, resultState.result?.format)
+
+        viewModel.saveToGallery()
+        assertNotNull(viewModel.uiState.value.savedUri)
+        assertEquals(1, gallerySaver.saveCount)
+    }
+
+    @Test
+    fun cancelConversion_returnsToEditorCleanly() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        videoConverter.gate = gate
+
+        viewModel.onVideoSelected(Uri.parse("content://media/video/3"))
+        viewModel.startConversion()
+        assertEquals(ScreenStage.CONVERTING, viewModel.uiState.value.stage)
+
+        viewModel.cancelConversion()
+        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
+        assertNull(viewModel.uiState.value.result)
+    }
+
+    @Test
+    fun openAbout_loadsGplLicenseText() = runTest {
+        viewModel.openAbout()
+        val state = viewModel.uiState.value
+        assertTrue(state.showAboutDialog)
+        assertTrue(state.gplLicenseText?.contains("GNU GENERAL PUBLIC LICENSE") == true)
+    }
+}

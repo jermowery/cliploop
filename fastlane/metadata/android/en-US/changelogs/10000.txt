@@ -1,0 +1,5 @@
+Initial release of ClipLoop:
+- Convert videos offline to Animated GIF, Animated WebP, or WebM (VP8/VP9).
+- Trim, resize, adjust FPS and quality, and toggle looping or dithering.
+- Supports both in-app video selection and Android Share Menu targets.
+- 100% offline with zero ads, zero tracking, and GNU GPLv3 source code.
