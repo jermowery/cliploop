@@ -100,7 +100,7 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 private const val GITHUB_REPO_URL = "https://github.com/jermowery/cliploop"
-private const val PRIVACY_POLICY_URL = "https://jermowery.github.io/cliploop/privacy-policy.html"
+private const val PRIVACY_POLICY_URL = "https://mowery.dev/cliploop/privacy-policy.html"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

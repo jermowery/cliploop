@@ -43,7 +43,7 @@ Google Play requires creating the app shell and uploading the first `.aab` manua
 2. Enroll in **Play App Signing** (recommended default when uploading the first `.aab`).
 3. Upload `app-release.aab` once to **Internal testing** (or **Closed testing** if you need the 12-tester / 14-day rule for a personal account created on or after Nov 13, 2023).
 4. Complete the Play Console Policy Declarations:
-   - **Privacy Policy URL:** `https://jermowery.github.io/cliploop/privacy-policy.html`
+   - **Privacy Policy URL:** `https://mowery.dev/cliploop/privacy-policy.html`
    - **App Access:** All functionality is available without special access / login.
    - **Ads:** No, my app does not contain ads.
    - **Content Rating (IARC):** Utility / Productivity -> All Ages (no violence, no user-generated sharing network, no location).

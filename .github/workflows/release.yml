@@ -106,16 +106,21 @@ jobs:
           generate_release_notes: true
           files: dist/*
 
-      - name: Upload to Google Play (when PLAY_SERVICE_ACCOUNT_JSON is configured)
-        if: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' && steps.signing.outputs.has_signing == 'true' }}
+      - name: Stage Google Play service account (if configured)
+        id: play_auth
+        if: steps.signing.outputs.has_signing == 'true'
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: |
-          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "${RUNNER_TEMP}/play-sa.json"
-          echo "Service account staged for Play upload."
+          if [[ -n "$PLAY_SERVICE_ACCOUNT_JSON" ]]; then
+            printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "${RUNNER_TEMP}/play-sa.json"
+            echo "has_play_sa=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_play_sa=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Publish AAB and metadata to Google Play
-        if: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' && steps.signing.outputs.has_signing == 'true' }}
+        if: steps.signing.outputs.has_signing == 'true' && steps.play_auth.outputs.has_play_sa == 'true'
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJson: ${{ runner.temp }}/play-sa.json
