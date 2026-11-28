@@ -1,1 +1,1 @@
-Convert videos offline to animated GIF, animated WebP, or WebM. Free & GPLv3.
+Convert videos offline to animated GIF, WebP, or WebM. GPLv3 open source.

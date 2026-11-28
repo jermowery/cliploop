@@ -127,6 +127,10 @@ jobs:
           packageName: dev.mowery.cliploop
           releaseFiles: app/build/outputs/bundle/release/app-release.aab
           mappingFile: app/build/outputs/mapping/release/mapping.txt
-          metadataDirectory: fastlane/metadata/android
+          whatsNewDirectory: distribution/whatsnew
           track: ${{ github.event.inputs.track || 'internal' }}
           status: completed
+
+      - name: Sync Play Store listing text and graphics
+        if: steps.signing.outputs.has_signing == 'true' && steps.play_auth.outputs.has_play_sa == 'true'
+        run: python3 scripts/sync-play-listing.py "${{ runner.temp }}/play-sa.json"
