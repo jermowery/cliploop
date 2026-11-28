@@ -1,16 +1,19 @@
 # Third-Party Licenses
 
-ClipLoop is free software licensed under the **GNU General Public License v3.0 or later (GPL-3.0-or-later)** (`LICENSE`).
+ClipLoop is free software licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** (`LICENSE`).
 
-ClipLoop bundles no native C/C++ binaries or proprietary SDKs. All video decoding and WebM encoding rely on the Android OS framework (`MediaMetadataRetriever`, `MediaExtractor`, `MediaCodec`, `MediaMuxer`), while Animated GIF quantization/LZW encoding and Animated WebP RIFF muxing are implemented in pure Kotlin within this repository.
+ClipLoop bundles no custom native C/C++ libraries or proprietary SDKs. All video decoding and WebM encoding rely on the Android OS framework (`MediaMetadataRetriever`, `MediaExtractor`, `MediaCodec`, `MediaMuxer`), while Animated GIF quantization/LZW encoding and Animated WebP RIFF muxing are implemented in pure Kotlin within this repository.
 
-The following open-source libraries are linked via Gradle (all licensed under the Apache License 2.0, which is compatible with GPLv3):
+The following open-source libraries are included in release builds (all licensed under the **Apache License 2.0**, which is compatible with GPLv3):
 
-- **Kotlin Standard Library & Coroutines** (`org.jetbrains.kotlin`, `org.jetbrains.kotlinx:kotlinx-coroutines-android`) — Apache-2.0
-- **AndroidX Core KTX** (`androidx.core:core-ktx`) — Apache-2.0
-- **AndroidX Activity Compose** (`androidx.activity:activity-compose`) — Apache-2.0
-- **AndroidX Lifecycle** (`androidx.lifecycle:lifecycle-runtime-ktx`, `lifecycle-runtime-compose`, `lifecycle-viewmodel-compose`) — Apache-2.0
-- **Jetpack Compose & Material 3** (`androidx.compose.*`) — Apache-2.0
+- **AndroidX & Jetpack Libraries** (`androidx.activity`, `androidx.annotation`, `androidx.arch.core`, `androidx.autofill`, `androidx.collection`, `androidx.core`, `androidx.emoji2`, `androidx.graphics`, `androidx.lifecycle`, `androidx.loader`, `androidx.localbroadcastmanager`, `androidx.navigationevent`, `androidx.print`, `androidx.profileinstaller`, `androidx.savedstate`, `androidx.startup`, `androidx.tracing`, `androidx.transition`, `androidx.versionedparcelable`, `androidx.window`) — Copyright The Android Open Source Project — Apache-2.0
+- **Jetpack Compose & Material 3** (`androidx.compose.animation`, `androidx.compose.foundation`, `androidx.compose.material`, `androidx.compose.material3`, `androidx.compose.runtime`, `androidx.compose.ui`) — Copyright The Android Open Source Project — Apache-2.0
+- **Kotlin Standard Library** (`org.jetbrains.kotlin:kotlin-stdlib`) — Copyright JetBrains s.r.o. and Kotlin Programming Language contributors — Apache-2.0
+- **Kotlinx Coroutines** (`org.jetbrains.kotlinx:kotlinx-coroutines-core`, `org.jetbrains.kotlinx:kotlinx-coroutines-android`) — Copyright JetBrains s.r.o. — Apache-2.0
+- **Kotlinx Serialization Core** (`org.jetbrains.kotlinx:kotlinx-serialization-core`) — Copyright JetBrains s.r.o. — Apache-2.0
+- **JetBrains Java Annotations** (`org.jetbrains:annotations`) — Copyright JetBrains s.r.o. — Apache-2.0
+- **Guava ListenableFuture** (`com.google.guava:listenablefuture`) — Copyright The Guava Authors — Apache-2.0
+- **JSpecify Annotations** (`org.jspecify:jspecify`) — Copyright The JSpecify Authors — Apache-2.0
 
 Test-only dependencies (not shipped in release builds):
 

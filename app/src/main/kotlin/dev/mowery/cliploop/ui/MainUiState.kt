@@ -31,5 +31,7 @@ data class MainUiState(
     val errorMessage: String? = null,
     val snackbarMessage: String? = null,
     val showAboutDialog: Boolean = false,
+    val showLicensesPage: Boolean = false,
     val gplLicenseText: String? = null,
+    val apacheLicenseText: String? = null,
 )

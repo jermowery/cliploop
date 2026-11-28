@@ -37,6 +37,7 @@ class MainViewModel(
     private val videoConverter: VideoConverter,
     private val gallerySaver: GallerySaver,
     private val gplLicenseLoader: suspend () -> String,
+    private val apacheLicenseLoader: suspend () -> String = { "" },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -240,7 +241,9 @@ class MainViewModel(
         _uiState.update {
             MainUiState(
                 showAboutDialog = it.showAboutDialog,
+                showLicensesPage = it.showLicensesPage,
                 gplLicenseText = it.gplLicenseText,
+                apacheLicenseText = it.apacheLicenseText,
             )
         }
     }
@@ -255,17 +258,32 @@ class MainViewModel(
 
     fun openAbout() {
         _uiState.update { it.copy(showAboutDialog = true) }
-        if (_uiState.value.gplLicenseText == null) {
-            viewModelScope.launch {
-                val text = runCatching { gplLicenseLoader() }
-                    .getOrDefault("GNU General Public License v3.0 (see LICENSE in source repository).")
-                _uiState.update { it.copy(gplLicenseText = text) }
-            }
-        }
+        ensureLicensesLoaded()
     }
 
     fun dismissAbout() {
         _uiState.update { it.copy(showAboutDialog = false) }
+    }
+
+    fun openLicensesPage() {
+        _uiState.update { it.copy(showAboutDialog = false, showLicensesPage = true) }
+        ensureLicensesLoaded()
+    }
+
+    fun closeLicensesPage() {
+        _uiState.update { it.copy(showLicensesPage = false) }
+    }
+
+    private fun ensureLicensesLoaded() {
+        val current = _uiState.value
+        if (current.gplLicenseText != null && current.apacheLicenseText != null) return
+        viewModelScope.launch {
+            val gpl = current.gplLicenseText ?: runCatching { gplLicenseLoader() }
+                .getOrDefault("GNU General Public License v3.0 (see LICENSE in source repository).")
+            val apache = current.apacheLicenseText ?: runCatching { apacheLicenseLoader() }
+                .getOrDefault("Apache License, Version 2.0 (see https://www.apache.org/licenses/LICENSE-2.0.txt).")
+            _uiState.update { it.copy(gplLicenseText = gpl, apacheLicenseText = apache) }
+        }
     }
 
     private inline fun updateSettings(transform: (ConversionSettings) -> ConversionSettings) {
@@ -289,6 +307,13 @@ class MainViewModel(
                         gplLicenseLoader = {
                             withContext(Dispatchers.IO) {
                                 appContext.resources.openRawResource(R.raw.gpl_v3)
+                                    .bufferedReader()
+                                    .use { it.readText() }
+                            }
+                        },
+                        apacheLicenseLoader = {
+                            withContext(Dispatchers.IO) {
+                                appContext.resources.openRawResource(R.raw.apache_2_0)
                                     .bufferedReader()
                                     .use { it.readText() }
                             }

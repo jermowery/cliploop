@@ -106,6 +106,7 @@ class MainViewModelTest {
             videoConverter = videoConverter,
             gallerySaver = gallerySaver,
             gplLicenseLoader = { "GNU GENERAL PUBLIC LICENSE Version 3" },
+            apacheLicenseLoader = { "Apache License, Version 2.0" },
         )
     }
 
@@ -166,5 +167,22 @@ class MainViewModelTest {
         val state = viewModel.uiState.value
         assertTrue(state.showAboutDialog)
         assertTrue(state.gplLicenseText?.contains("GNU GENERAL PUBLIC LICENSE") == true)
+    }
+
+    @Test
+    fun openLicensesPage_loadsBothLicensesAndPreservesUnderlyingStage() = runTest {
+        viewModel.onVideoSelected(Uri.parse("content://media/video/5"))
+        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
+
+        viewModel.openLicensesPage()
+        val openState = viewModel.uiState.value
+        assertTrue(openState.showLicensesPage)
+        assertTrue(openState.gplLicenseText?.contains("GNU GENERAL PUBLIC LICENSE") == true)
+        assertTrue(openState.apacheLicenseText?.contains("Apache License, Version 2.0") == true)
+
+        viewModel.closeLicensesPage()
+        val closedState = viewModel.uiState.value
+        assertTrue(!closedState.showLicensesPage)
+        assertEquals(ScreenStage.EDITOR, closedState.stage)
     }
 }

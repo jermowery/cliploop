@@ -129,7 +129,18 @@ fun ClipLoopApp(
     onConsumeSnackbar: () -> Unit,
     onOpenAbout: () -> Unit,
     onDismissAbout: () -> Unit,
+    onOpenLicenses: () -> Unit = {},
+    onCloseLicenses: () -> Unit = {},
 ) {
+    if (state.showLicensesPage) {
+        OpenSourceLicensesScreen(
+            gplLicenseText = state.gplLicenseText,
+            apacheLicenseText = state.apacheLicenseText,
+            onBack = onCloseLicenses,
+        )
+        return
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.snackbarMessage) {
@@ -186,6 +197,7 @@ fun ClipLoopApp(
                     ScreenStage.HOME -> HomeSection(
                         onPickFromPhotos = onPickFromPhotos,
                         onBrowseFiles = onBrowseFiles,
+                        onOpenLicenses = onOpenLicenses,
                     )
 
                     ScreenStage.LOADING_VIDEO -> LoadingSection()
@@ -244,6 +256,7 @@ fun ClipLoopApp(
     if (state.showAboutDialog) {
         AboutLicenseDialog(
             gplLicenseText = state.gplLicenseText,
+            onOpenLicenses = onOpenLicenses,
             onDismiss = onDismissAbout,
         )
     }
@@ -284,6 +297,7 @@ private fun ErrorBanner(
 private fun HomeSection(
     onPickFromPhotos: () -> Unit,
     onBrowseFiles: () -> Unit,
+    onOpenLicenses: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -368,6 +382,18 @@ private fun HomeSection(
                 text = "Share Menu ready: tap Share on any video in Gallery, Photos, or Files and choose ClipLoop.",
                 style = MaterialTheme.typography.bodyMedium,
             )
+        }
+    }
+
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        TextButton(
+            onClick = onOpenLicenses,
+            modifier = Modifier.testTag("home_licenses_button"),
+        ) {
+            Text("Open Source Licenses (GPLv3)")
         }
     }
 }
@@ -921,6 +947,7 @@ private fun AnimatedImagePreview(
 @Composable
 private fun AboutLicenseDialog(
     gplLicenseText: String?,
+    onOpenLicenses: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -949,7 +976,7 @@ private fun AboutLicenseDialog(
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
-                    text = "Includes Kotlin, Coroutines, AndroidX, and Jetpack Compose (Apache License 2.0).",
+                    text = "Includes Kotlin, Coroutines, Serialization, AndroidX, and Jetpack Compose (Apache License 2.0).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -973,6 +1000,15 @@ private fun AboutLicenseDialog(
                     ) {
                         Text("Privacy Policy")
                     }
+                }
+
+                OutlinedButton(
+                    onClick = onOpenLicenses,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_licenses_button"),
+                ) {
+                    Text("Open Source Licenses")
                 }
 
                 TextButton(onClick = { showFullGpl = !showFullGpl }) {

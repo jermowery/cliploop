@@ -102,6 +102,8 @@ class MainActivity : ComponentActivity() {
                         onConsumeSnackbar = viewModel::consumeSnackbar,
                         onOpenAbout = viewModel::openAbout,
                         onDismissAbout = viewModel::dismissAbout,
+                        onOpenLicenses = viewModel::openLicensesPage,
+                        onCloseLicenses = viewModel::closeLicensesPage,
                     )
                 }
             }
