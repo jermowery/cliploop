@@ -1,5 +1,4 @@
-Initial release of ClipLoop:
+ClipLoop 1.0.1:
+- Added dedicated Open Source Licenses page with full GNU GPL v3.0 and Apache License 2.0 notices.
 - Convert videos offline to Animated GIF, Animated WebP, or WebM (VP8/VP9).
-- Trim, resize, adjust FPS and quality, and toggle looping or dithering.
-- Supports both in-app video selection and Android Share Menu targets.
-- 100% offline with zero ads, zero tracking, and GNU GPLv3 source code.
+- Zero ads, zero tracking, and zero network permissions.

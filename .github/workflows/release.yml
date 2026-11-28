@@ -20,6 +20,14 @@ on:
           - alpha
           - beta
           - production
+      status:
+        description: 'Google Play release status'
+        required: true
+        type: choice
+        default: completed
+        options:
+          - completed
+          - draft
 
 permissions:
   contents: write
@@ -129,7 +137,7 @@ jobs:
           mappingFile: app/build/outputs/mapping/release/mapping.txt
           whatsNewDirectory: distribution/whatsnew
           track: ${{ github.event.inputs.track || 'internal' }}
-          status: completed
+          status: ${{ github.event.inputs.status || 'completed' }}
 
       - name: Sync Play Store listing text and graphics
         if: steps.signing.outputs.has_signing == 'true' && steps.play_auth.outputs.has_play_sa == 'true'

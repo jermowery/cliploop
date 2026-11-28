@@ -1,0 +1,4 @@
+ClipLoop 1.0.1:
+- Added dedicated Open Source Licenses page with full GNU GPL v3.0 and Apache License 2.0 notices.
+- Convert videos offline to Animated GIF, Animated WebP, or WebM (VP8/VP9).
+- Zero ads, zero tracking, and zero network permissions.
