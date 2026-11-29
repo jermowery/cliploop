@@ -11,8 +11,8 @@ class QuantizedFrame(
 )
 
 /**
- * Pure Kotlin Median Cut color quantizer with a 5-5-5 RGB lookup cache
- * and optional Floyd-Steinberg error-diffusion dithering.
+ * Pure Kotlin Median Cut color quantizer with a 5-5-5 RGB lookup cache and optional Floyd-Steinberg
+ * error-diffusion dithering.
  */
 object MedianCutQuantizer {
 
@@ -73,13 +73,14 @@ object MedianCutQuantizer {
             maxB = hiB
         }
 
-        val length: Int get() = end - start
-        val maxRange: Int get() = maxOf(maxR - minR, maxG - minG, maxB - minB)
+        val length: Int
+            get() = end - start
+
+        val maxRange: Int
+            get() = maxOf(maxR - minR, maxG - minG, maxB - minB)
     }
 
-    /**
-     * Quantizes [argb] (`width * height` pixels) into a 256-entry RGB palette and byte indices.
-     */
+    /** Quantizes [argb] (`width * height` pixels) into a 256-entry RGB palette and byte indices. */
     fun quantize(
         argb: IntArray,
         width: Int,
@@ -92,33 +93,52 @@ object MedianCutQuantizer {
         val pixelCount = totalPixels.toInt()
         require(argb.size >= pixelCount) { "ARGB array too small: ${argb.size} < $pixelCount" }
 
-        // Fast path: if unique RGB colors <= 256, build exact palette with zero loss.
+        tryQuantizeExact(argb, pixelCount)?.let {
+            return it
+        }
+
+        val entries = buildColorEntries(argb, pixelCount)
+        val boxes = splitIntoBoxes(entries)
+        val paletteCount = boxes.size
+        val palette = ByteArray(PALETTE_COLORS * 3)
+        val palR = IntArray(paletteCount)
+        val palG = IntArray(paletteCount)
+        val palB = IntArray(paletteCount)
+        populatePalettes(boxes, palette, palR, palG, palB)
+
+        val indices = quantizePixels(argb, width, height, dither, palR, palG, palB, paletteCount)
+        return QuantizedFrame(palette, indices)
+    }
+
+    private fun tryQuantizeExact(
+        argb: IntArray,
+        pixelCount: Int,
+    ): QuantizedFrame? {
         val exactMap = LinkedHashMap<Int, Int>(256)
-        var exactOnly = true
         for (i in 0 until pixelCount) {
             val rgb = argb[i] and 0x00FFFFFF
             if (!exactMap.containsKey(rgb)) {
-                if (exactMap.size >= PALETTE_COLORS) {
-                    exactOnly = false
-                    break
-                }
+                if (exactMap.size >= PALETTE_COLORS) return null
                 exactMap[rgb] = exactMap.size
             }
         }
-
-        if (exactOnly) {
-            val palette = ByteArray(PALETTE_COLORS * 3)
-            for ((rgb, idx) in exactMap) {
-                palette[idx * 3] = ((rgb ushr 16) and 0xFF).toByte()
-                palette[idx * 3 + 1] = ((rgb ushr 8) and 0xFF).toByte()
-                palette[idx * 3 + 2] = (rgb and 0xFF).toByte()
-            }
-            val indices = ByteArray(pixelCount) { i ->
+        val palette = ByteArray(PALETTE_COLORS * 3)
+        for ((rgb, idx) in exactMap) {
+            palette[idx * 3] = ((rgb ushr 16) and 0xFF).toByte()
+            palette[idx * 3 + 1] = ((rgb ushr 8) and 0xFF).toByte()
+            palette[idx * 3 + 2] = (rgb and 0xFF).toByte()
+        }
+        val indices =
+            ByteArray(pixelCount) { i ->
                 exactMap.getValue(argb[i] and 0x00FFFFFF).toByte()
             }
-            return QuantizedFrame(palette, indices)
-        }
+        return QuantizedFrame(palette, indices)
+    }
 
+    private fun buildColorEntries(
+        argb: IntArray,
+        pixelCount: Int,
+    ): Array<ColorEntry> {
         // Accumulate pixels into 5-5-5 RGB buckets with exact channel sums for weighted centroids.
         val counts = IntArray(LUT_SIZE)
         val sumR = LongArray(LUT_SIZE)
@@ -147,12 +167,14 @@ object MedianCutQuantizer {
                         g = (sumG[key] / c).toInt(),
                         b = (sumB[key] / c).toInt(),
                         count = c,
-                    ),
+                    )
                 )
             }
         }
+        return entryList.toTypedArray()
+    }
 
-        val entries = entryList.toTypedArray()
+    private fun splitIntoBoxes(entries: Array<ColorEntry>): List<ColorBox> {
         val boxes = ArrayList<ColorBox>(PALETTE_COLORS)
         boxes.add(ColorBox(entries, 0, entries.size))
 
@@ -176,14 +198,17 @@ object MedianCutQuantizer {
             boxes.add(left)
             boxes.add(right)
         }
+        return boxes
+    }
 
-        val paletteCount = boxes.size
-        val palette = ByteArray(PALETTE_COLORS * 3)
-        val palR = IntArray(paletteCount)
-        val palG = IntArray(paletteCount)
-        val palB = IntArray(paletteCount)
-
-        for (i in 0 until paletteCount) {
+    private fun populatePalettes(
+        boxes: List<ColorBox>,
+        palette: ByteArray,
+        palR: IntArray,
+        palG: IntArray,
+        palB: IntArray,
+    ) {
+        for (i in boxes.indices) {
             val box = boxes[i]
             var rAcc = 0L
             var gAcc = 0L
@@ -208,34 +233,56 @@ object MedianCutQuantizer {
             palette[i * 3 + 1] = avgG.toByte()
             palette[i * 3 + 2] = avgB.toByte()
         }
+    }
 
+    private fun quantizePixels(
+        argb: IntArray,
+        width: Int,
+        height: Int,
+        dither: Boolean,
+        palR: IntArray,
+        palG: IntArray,
+        palB: IntArray,
+        paletteCount: Int,
+    ): ByteArray {
+        val pixelCount = width * height
         val lutCache = IntArray(LUT_SIZE) { -1 }
         val indices = ByteArray(pixelCount)
-
         if (!dither) {
             for (i in 0 until pixelCount) {
                 val pixel = argb[i]
                 val r = (pixel ushr 16) and 0xFF
                 val g = (pixel ushr 8) and 0xFF
                 val b = pixel and 0xFF
-                indices[i] = findNearestCached(r, g, b, palR, palG, palB, paletteCount, lutCache).toByte()
+                indices[i] =
+                    findNearestCached(r, g, b, palR, palG, palB, paletteCount, lutCache).toByte()
             }
         } else {
-            ditherFloydSteinberg(argb, width, height, palR, palG, palB, paletteCount, lutCache, indices)
+            ditherFloydSteinberg(
+                argb,
+                width,
+                height,
+                palR,
+                palG,
+                palB,
+                paletteCount,
+                lutCache,
+                indices,
+            )
         }
-
-        return QuantizedFrame(palette, indices)
+        return indices
     }
 
     private fun splitBox(box: ColorBox): Pair<ColorBox, ColorBox> {
         val rangeR = box.maxR - box.minR
         val rangeG = box.maxG - box.minG
         val rangeB = box.maxB - box.minB
-        val comparator = when {
-            rangeR >= rangeG && rangeR >= rangeB -> BY_R
-            rangeG >= rangeR && rangeG >= rangeB -> BY_G
-            else -> BY_B
-        }
+        val comparator =
+            when {
+                rangeR >= rangeG && rangeR >= rangeB -> BY_R
+                rangeG >= rangeR && rangeG >= rangeB -> BY_G
+                else -> BY_B
+            }
 
         box.entries.sortWith(comparator, box.start, box.end)
 

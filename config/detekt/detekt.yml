@@ -1,0 +1,31 @@
+# Detekt configuration for ClipLoop (Kotlin + Jetpack Compose + pure-Kotlin codecs).
+# Loaded on top of Detekt's built-in defaults (`buildUponDefaultConfig = true`).
+
+naming:
+  FunctionNaming:
+    # Compose functions use PascalCase by convention.
+    ignoreAnnotated: ['Composable']
+
+complexity:
+  LongParameterList:
+    # Unidirectional state + event callbacks in top-level Composables naturally exceed 6 params.
+    ignoreAnnotated: ['Composable']
+  LongMethod:
+    ignoreAnnotated: ['Composable']
+  CyclomaticComplexMethod:
+    ignoreAnnotated: ['Composable']
+  TooManyFunctions:
+    # Public ViewModel UI actions remain well below this cap.
+    ignorePrivate: true
+    allowedFunctionsPerClass: 15
+    allowedFunctionsPerFile: 15
+
+style:
+  MagicNumber:
+    # Disabled because pure-Kotlin binary codecs (GIF89a, LZW, RIFF WebP, YUV420) and dp layouts use literal constants extensively.
+    active: false
+  MaxLineLength:
+    # Deterministic line wrapping is enforced by Spotless + ktfmt (kotlinlangStyle).
+    active: false
+  UnusedPrivateFunction:
+    ignoreAnnotated: ['Preview']

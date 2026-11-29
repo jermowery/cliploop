@@ -2,12 +2,12 @@
 
 package dev.mowery.cliploop.conversion.gif
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class GifEncoderTest {
 
@@ -15,16 +15,18 @@ class GifEncoderTest {
     fun gifEncoder_producesValidMultiFrameGifDecodableByImageIO() {
         val width = 48
         val height = 36
-        val frame1 = IntArray(width * height) { i ->
-            val x = i % width
-            val y = i / width
-            (0xFF shl 24) or ((x * 5) shl 16) or ((y * 7) shl 8) or 0x40
-        }
-        val frame2 = IntArray(width * height) { i ->
-            val x = i % width
-            val y = i / width
-            (0xFF shl 24) or (0x20 shl 16) or ((x * 5) shl 8) or (y * 7)
-        }
+        val frame1 =
+            IntArray(width * height) { i ->
+                val x = i % width
+                val y = i / width
+                (0xFF shl 24) or ((x * 5) shl 16) or ((y * 7) shl 8) or 0x40
+            }
+        val frame2 =
+            IntArray(width * height) { i ->
+                val x = i % width
+                val y = i / width
+                (0xFF shl 24) or (0x20 shl 16) or ((x * 5) shl 8) or (y * 7)
+            }
         val frame3 = IntArray(width * height) { 0xFF10A0F0.toInt() }
 
         val out = ByteArrayOutputStream()

@@ -31,13 +31,13 @@ data class ConversionSettings(
     val webmCodec: WebmCodec = WebmCodec.VP8,
     val includeAudio: Boolean = true,
 ) {
-    /**
-     * Returns a copy clamped to safe bounds for the given source [durationMs].
-     */
+    /** Returns a copy clamped to safe bounds for the given source [durationMs]. */
     fun validated(durationMs: Long): ConversionSettings {
         val safeDuration = durationMs.coerceAtLeast(0L)
         val clampedStart = startMs.coerceIn(0L, safeDuration)
-        val minEnd = if (safeDuration > 100L) (clampedStart + 100L).coerceAtMost(safeDuration) else safeDuration
+        val minEnd =
+            if (safeDuration > 100L) (clampedStart + 100L).coerceAtMost(safeDuration)
+            else safeDuration
         val clampedEnd = endMs.coerceIn(minEnd, safeDuration)
         val maxFps = if (format == OutputFormat.WEBM) 60 else 30
 
@@ -60,39 +60,42 @@ data class ConversionSettings(
         ): ConversionSettings {
             val safeDuration = durationMs.coerceAtLeast(0L)
             return when (format) {
-                OutputFormat.GIF -> ConversionSettings(
-                    format = OutputFormat.GIF,
-                    fps = 12,
-                    maxDimensionPx = null,
-                    quality = 80,
-                    loopCount = 0,
-                    startMs = 0L,
-                    endMs = safeDuration,
-                    dither = true,
-                )
+                OutputFormat.GIF ->
+                    ConversionSettings(
+                        format = OutputFormat.GIF,
+                        fps = 12,
+                        maxDimensionPx = null,
+                        quality = 80,
+                        loopCount = 0,
+                        startMs = 0L,
+                        endMs = safeDuration,
+                        dither = true,
+                    )
 
-                OutputFormat.WEBP -> ConversionSettings(
-                    format = OutputFormat.WEBP,
-                    fps = 15,
-                    maxDimensionPx = null,
-                    quality = 75,
-                    loopCount = 0,
-                    startMs = 0L,
-                    endMs = safeDuration,
-                    losslessWebp = false,
-                )
+                OutputFormat.WEBP ->
+                    ConversionSettings(
+                        format = OutputFormat.WEBP,
+                        fps = 15,
+                        maxDimensionPx = null,
+                        quality = 75,
+                        loopCount = 0,
+                        startMs = 0L,
+                        endMs = safeDuration,
+                        losslessWebp = false,
+                    )
 
-                OutputFormat.WEBM -> ConversionSettings(
-                    format = OutputFormat.WEBM,
-                    fps = 24,
-                    maxDimensionPx = null,
-                    quality = 75,
-                    loopCount = 0,
-                    startMs = 0L,
-                    endMs = safeDuration,
-                    webmCodec = WebmCodec.VP8,
-                    includeAudio = hasAudio,
-                )
+                OutputFormat.WEBM ->
+                    ConversionSettings(
+                        format = OutputFormat.WEBM,
+                        fps = 24,
+                        maxDimensionPx = null,
+                        quality = 75,
+                        loopCount = 0,
+                        startMs = 0L,
+                        endMs = safeDuration,
+                        webmCodec = WebmCodec.VP8,
+                        includeAudio = hasAudio,
+                    )
             }.validated(safeDuration)
         }
     }

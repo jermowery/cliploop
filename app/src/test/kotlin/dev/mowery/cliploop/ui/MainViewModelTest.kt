@@ -12,6 +12,7 @@ import dev.mowery.cliploop.model.ConversionSettings
 import dev.mowery.cliploop.model.OutputFormat
 import dev.mowery.cliploop.model.VideoMetadata
 import dev.mowery.cliploop.storage.GallerySaver
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,7 +30,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -40,6 +40,7 @@ class MainViewModelTest {
 
     private class FakeMetadataSource : VideoMetadataSource {
         var shouldFail = false
+
         override suspend fun extractMetadata(uri: Uri): VideoMetadata {
             if (shouldFail) throw IllegalStateException("Corrupt video")
             return VideoMetadata(
@@ -55,7 +56,11 @@ class MainViewModelTest {
             )
         }
 
-        override suspend fun extractPreviewThumbnail(uri: Uri, timeUs: Long, maxWidth: Int): Bitmap? = null
+        override suspend fun extractPreviewThumbnail(
+            uri: Uri,
+            timeUs: Long,
+            maxWidth: Int,
+        ): Bitmap? = null
     }
 
     private class FakeVideoConverter : VideoConverter {
@@ -84,6 +89,7 @@ class MainViewModelTest {
 
     private class FakeGallerySaver : GallerySaver {
         var saveCount = 0
+
         override suspend fun save(result: ConversionResult): Uri {
             saveCount++
             return Uri.parse("content://media/external/images/media/$saveCount")
@@ -101,13 +107,14 @@ class MainViewModelTest {
         metadataSource = FakeMetadataSource()
         videoConverter = FakeVideoConverter()
         gallerySaver = FakeGallerySaver()
-        viewModel = MainViewModel(
-            metadataSource = metadataSource,
-            videoConverter = videoConverter,
-            gallerySaver = gallerySaver,
-            gplLicenseLoader = { "GNU GENERAL PUBLIC LICENSE Version 3" },
-            apacheLicenseLoader = { "Apache License, Version 2.0" },
-        )
+        viewModel =
+            MainViewModel(
+                metadataSource = metadataSource,
+                videoConverter = videoConverter,
+                gallerySaver = gallerySaver,
+                gplLicenseLoader = { "GNU GENERAL PUBLIC LICENSE Version 3" },
+                apacheLicenseLoader = { "Apache License, Version 2.0" },
+            )
     }
 
     @After
@@ -150,18 +157,20 @@ class MainViewModelTest {
     @Test
     fun clearVideo_cancelsInFlightSaveAndResetsToHome() = runTest {
         val gate = CompletableDeferred<Unit>()
-        val gatedSaver = object : GallerySaver {
-            override suspend fun save(result: ConversionResult): Uri {
-                gate.await()
-                return Uri.parse("content://media/external/images/media/99")
+        val gatedSaver =
+            object : GallerySaver {
+                override suspend fun save(result: ConversionResult): Uri {
+                    gate.await()
+                    return Uri.parse("content://media/external/images/media/99")
+                }
             }
-        }
-        val gatedVm = MainViewModel(
-            metadataSource = metadataSource,
-            videoConverter = videoConverter,
-            gallerySaver = gatedSaver,
-            gplLicenseLoader = { "GNU GENERAL PUBLIC LICENSE Version 3" },
-        )
+        val gatedVm =
+            MainViewModel(
+                metadataSource = metadataSource,
+                videoConverter = videoConverter,
+                gallerySaver = gatedSaver,
+                gplLicenseLoader = { "GNU GENERAL PUBLIC LICENSE Version 3" },
+            )
 
         gatedVm.onVideoSelected(Uri.parse("content://media/video/11"))
         gatedVm.startConversion()

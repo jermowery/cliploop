@@ -10,5 +10,7 @@ data class ConversionProgress(
 ) {
     /** Normalized completion fraction in `0f..1f`. */
     val fraction: Float
-        get() = if (totalFrames <= 0) 0f else (currentFrame.toFloat() / totalFrames.toFloat()).coerceIn(0f, 1f)
+        get() =
+            if (totalFrames <= 0) 0f
+            else (currentFrame.toFloat() / totalFrames.toFloat()).coerceIn(0f, 1f)
 }

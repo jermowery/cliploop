@@ -18,8 +18,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ClipLoopInstrumentedTest {
 
-    @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    @get:Rule val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
     fun appContext_hasExpectedPackageNameAndZeroPermissions() {
@@ -37,10 +36,14 @@ class ClipLoopInstrumentedTest {
     fun shareIntentParser_acceptsActionSendVideoUri() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val uri = Uri.parse("content://media/external/video/media/1")
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "video/mp4"
-            putExtra(Intent.EXTRA_STREAM, uri)
-        }
-        assertEquals(uri, ShareIntentParser.extractSharedVideoUri(sendIntent, context.contentResolver))
+        val sendIntent =
+            Intent(Intent.ACTION_SEND).apply {
+                type = "video/mp4"
+                putExtra(Intent.EXTRA_STREAM, uri)
+            }
+        assertEquals(
+            uri,
+            ShareIntentParser.extractSharedVideoUri(sendIntent, context.contentResolver),
+        )
     }
 }

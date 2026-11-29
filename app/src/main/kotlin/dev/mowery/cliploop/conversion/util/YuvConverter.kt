@@ -5,14 +5,14 @@ package dev.mowery.cliploop.conversion.util
 import java.nio.ByteBuffer
 
 /**
- * Pure Kotlin ARGB_8888 to YUV 4:2:0 (planar I420 or semi-planar NV12/NV21) converter
- * using BT.601 studio-swing coefficients.
+ * Pure Kotlin ARGB_8888 to YUV 4:2:0 (planar I420 or semi-planar NV12/NV21) converter using BT.601
+ * studio-swing coefficients.
  */
 object YuvConverter {
 
     /**
-     * Writes [argb] pixels (`width * height`) into [yOut], [uOut], and [vOut] buffers
-     * according to their row and pixel strides.
+     * Writes [argb] pixels (`width * height`) into [yOut], [uOut], and [vOut] buffers according to
+     * their row and pixel strides.
      */
     fun argbToYuv420(
         argb: IntArray,

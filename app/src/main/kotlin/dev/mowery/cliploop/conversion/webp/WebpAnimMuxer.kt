@@ -6,9 +6,9 @@ import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 
 /**
- * Bitstream chunks extracted from a single-frame WebP RIFF container.
- * [rawChunks] contains one or more complete RIFF chunks (`ALPH` optional + `VP8 ` or `VP8L`),
- * each already padded to an even byte boundary per RIFF specification.
+ * Bitstream chunks extracted from a single-frame WebP RIFF container. [rawChunks] contains one or
+ * more complete RIFF chunks (`ALPH` optional + `VP8 ` or `VP8L`), each already padded to an even
+ * byte boundary per RIFF specification.
  */
 class ExtractedWebpFrame(
     val rawChunks: ByteArray,
@@ -22,22 +22,26 @@ class WebpAnimFrame(
 )
 
 /**
- * Pure Kotlin RFC 9649 Animated WebP RIFF muxer.
- * Combines single-frame WebP bitstreams (`VP8 `, `VP8L`, or `VP8X` + `ALPH` + `VP8 `/`VP8L`)
- * into a standards-compliant animated WebP file (`VP8X` + `ANIM` + `ANMF...`).
+ * Pure Kotlin RFC 9649 Animated WebP RIFF muxer. Combines single-frame WebP bitstreams (`VP8 `,
+ * `VP8L`, or `VP8X` + `ALPH` + `VP8 `/`VP8L`) into a standards-compliant animated WebP file
+ * (`VP8X` + `ANIM` + `ANMF...`).
  */
 object WebpAnimMuxer {
 
-    private val RIFF_MAGIC = byteArrayOf('R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte())
-    private val WEBP_MAGIC = byteArrayOf('W'.code.toByte(), 'E'.code.toByte(), 'B'.code.toByte(), 'P'.code.toByte())
+    private val RIFF_MAGIC =
+        byteArrayOf('R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte())
+    private val WEBP_MAGIC =
+        byteArrayOf('W'.code.toByte(), 'E'.code.toByte(), 'B'.code.toByte(), 'P'.code.toByte())
 
     /**
-     * Parses a single-frame WebP RIFF byte array and returns its frame payload chunks
-     * (`ALPH` if present + `VP8 ` or `VP8L`) ready for insertion inside an `ANMF` chunk.
+     * Parses a single-frame WebP RIFF byte array and returns its frame payload chunks (`ALPH` if
+     * present + `VP8 ` or `VP8L`) ready for insertion inside an `ANMF` chunk.
      */
     fun extractFrameBitstream(singleFrameWebp: ByteArray): ExtractedWebpFrame {
         require(singleFrameWebp.size >= 20) { "WebP data too short: ${singleFrameWebp.size} bytes" }
-        require(matchesAscii(singleFrameWebp, 0, "RIFF") && matchesAscii(singleFrameWebp, 8, "WEBP")) {
+        require(
+            matchesAscii(singleFrameWebp, 0, "RIFF") && matchesAscii(singleFrameWebp, 8, "WEBP")
+        ) {
             "Invalid WebP RIFF header"
         }
 
@@ -91,8 +95,8 @@ object WebpAnimMuxer {
     }
 
     /**
-     * Writes an RFC 9649 animated WebP container to [output].
-     * [loopCount] `0` means infinite looping.
+     * Writes an RFC 9649 animated WebP container to [output]. [loopCount] `0` means infinite
+     * looping.
      */
     fun mux(
         canvasWidth: Int,
@@ -127,7 +131,8 @@ object WebpAnimMuxer {
         // VP8X extended header (10-byte payload)
         output.write("VP8X".toByteArray(Charsets.US_ASCII))
         writeInt32Le(output, 10)
-        val vp8xFlags = 0x02 or (if (hasAlpha) 0x10 else 0x00) // Animation bit (+ Alpha bit if needed)
+        val vp8xFlags =
+            0x02 or (if (hasAlpha) 0x10 else 0x00) // Animation bit (+ Alpha bit if needed)
         output.write(vp8xFlags)
         output.write(0)
         output.write(0)
@@ -184,11 +189,8 @@ object WebpAnimMuxer {
     }
 
     private fun matchesAscii(bytes: ByteArray, offset: Int, ascii: String): Boolean {
-        if (offset + ascii.length > bytes.size) return false
-        for (i in ascii.indices) {
-            if (bytes[offset + i].toInt() != ascii[i].code) return false
-        }
-        return true
+        return offset + ascii.length <= bytes.size &&
+            ascii.indices.all { i -> bytes[offset + i].toInt() == ascii[i].code }
     }
 
     private fun readInt32Le(bytes: ByteArray, offset: Int): Int {

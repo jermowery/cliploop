@@ -5,8 +5,8 @@ package dev.mowery.cliploop.conversion.gif
 import java.io.OutputStream
 
 /**
- * Streaming GIF89a encoder writing frames sequentially to an [OutputStream]
- * with per-frame Local Color Tables and optional NETSCAPE2.0 looping.
+ * Streaming GIF89a encoder writing frames sequentially to an [OutputStream] with per-frame Local
+ * Color Tables and optional NETSCAPE2.0 looping.
  */
 class GifEncoder(
     private val output: OutputStream,
@@ -23,7 +23,16 @@ class GifEncoder(
         require(loopCount >= 0) { "loopCount must be >= 0: $loopCount" }
 
         // Header: "GIF89a"
-        output.write(byteArrayOf('G'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), '8'.code.toByte(), '9'.code.toByte(), 'a'.code.toByte()))
+        output.write(
+            byteArrayOf(
+                'G'.code.toByte(),
+                'I'.code.toByte(),
+                'F'.code.toByte(),
+                '8'.code.toByte(),
+                '9'.code.toByte(),
+                'a'.code.toByte(),
+            )
+        )
 
         // Logical Screen Descriptor (no Global Color Table; each frame carries a 256-color LCT).
         writeShortLe(canvasWidth)
@@ -46,9 +55,7 @@ class GifEncoder(
         }
     }
 
-    /**
-     * Quantizes and writes a single opaque ARGB frame with [delayMs] duration.
-     */
+    /** Quantizes and writes a single opaque ARGB frame with [delayMs] duration. */
     fun addFrame(
         argb: IntArray,
         width: Int,

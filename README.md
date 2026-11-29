@@ -33,12 +33,19 @@ Licensed under **GNU GPL v3.0 or later (`GPL-3.0-or-later`)**.
   - **Zero permissions** in `AndroidManifest.xml` — no `INTERNET`, no `READ_MEDIA_VIDEO`, no `WRITE_EXTERNAL_STORAGE`.
   - Automatic 16 KB memory page-size and 64-bit Play Store compliance (no native `.so` binaries).
 
-## Building & Testing Locally
+## Building, Formatting & Testing Locally
 
 Requires JDK 21 and Android SDK (API 36).
 
 ```bash
-./gradlew testDebugUnitTest lintDebug assembleDebug bundleRelease
+./scripts/format.sh   # Format Kotlin, Gradle, and config files (Spotless + ktfmt)
+./scripts/verify.sh   # SPDX check, spotlessCheck, detekt (with Compose rules), tests, strict lint, APK/AAB & Play compliance
+```
+
+Direct Gradle task equivalent:
+
+```bash
+./gradlew spotlessCheck detekt testDebugUnitTest lintDebug assembleDebug bundleRelease
 ```
 
 ## Version Control (`jj`)

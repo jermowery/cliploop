@@ -6,15 +6,20 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 echo "==> Checking SPDX license headers..."
-MISSING_SPDX=$(find app/src -name "*.kt" -print0 | xargs -0 grep -LE "SPDX-License-Identifier: (GPL-3\.0-or-later|Apache-2\.0)" || true)
+MISSING_SPDX=$(
+  {
+    find app/src -name "*.kt" -print0
+    find scripts -maxdepth 1 \( -name "*.sh" -o -name "*.py" \) -print0
+  } | xargs -0 grep -LE "SPDX-License-Identifier: (GPL-3\.0-or-later|Apache-2\.0)" || true
+)
 if [[ -n "$MISSING_SPDX" ]]; then
   echo "Error: Missing SPDX-License-Identifier header in:" >&2
   echo "$MISSING_SPDX" >&2
   exit 1
 fi
 
-echo "==> Running unit tests, lint, debug APK, and release AAB..."
-./gradlew testDebugUnitTest lintDebug assembleDebug bundleRelease --no-daemon
+echo "==> Running Spotless (ktfmt), Detekt (Compose rules), unit tests, strict lint, debug APK, and release AAB..."
+./gradlew spotlessCheck detekt testDebugUnitTest lintDebug assembleDebug bundleRelease --no-daemon
 
 echo "==> Verifying 16 KB ELF alignment and zero sensitive permissions in release AAB..."
 python3 - <<'PY'

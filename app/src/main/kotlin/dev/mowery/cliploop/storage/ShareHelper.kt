@@ -17,12 +17,13 @@ object ShareHelper {
         val authority = "${context.packageName}.fileprovider"
         val contentUri = FileProvider.getUriForFile(context, authority, result.file)
 
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = result.format.mimeType
-            putExtra(Intent.EXTRA_STREAM, contentUri)
-            clipData = ClipData.newRawUri(result.file.name, contentUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+        val sendIntent =
+            Intent(Intent.ACTION_SEND).apply {
+                type = result.format.mimeType
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                clipData = ClipData.newRawUri(result.file.name, contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
 
         return Intent.createChooser(sendIntent, "Share ${result.format.displayName}")
     }
@@ -31,11 +32,12 @@ object ShareHelper {
         val authority = "${context.packageName}.fileprovider"
         val contentUri = FileProvider.getUriForFile(context, authority, result.file)
 
-        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(contentUri, result.format.mimeType)
-            clipData = ClipData.newRawUri(result.file.name, contentUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+        val viewIntent =
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, result.format.mimeType)
+                clipData = ClipData.newRawUri(result.file.name, contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
 
         return Intent.createChooser(viewIntent, "Open ${result.format.displayName}").apply {
             putExtra(

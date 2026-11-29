@@ -2,10 +2,10 @@
 
 package dev.mowery.cliploop.conversion.gif
 
+import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.ByteArrayOutputStream
 
 class LzwEncoderTest {
 
@@ -18,7 +18,10 @@ class LzwEncoderTest {
 
         assertEquals(8, encoded[0].toInt() and 0xFF)
         assertEquals(0, encoded.last().toInt() and 0xFF)
-        assertTrue("Expected repetitive data to compress smaller than input", encoded.size < input.size)
+        assertTrue(
+            "Expected repetitive data to compress smaller than input",
+            encoded.size < input.size,
+        )
     }
 
     @Test

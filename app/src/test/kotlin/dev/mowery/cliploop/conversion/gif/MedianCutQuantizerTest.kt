@@ -10,12 +10,13 @@ class MedianCutQuantizerTest {
 
     @Test
     fun quantize_exactPaletteForSmallColorCount() {
-        val colors = intArrayOf(
-            0xFFFF0000.toInt(),
-            0xFF00FF00.toInt(),
-            0xFF0000FF.toInt(),
-            0xFFFFFF00.toInt(),
-        )
+        val colors =
+            intArrayOf(
+                0xFFFF0000.toInt(),
+                0xFF00FF00.toInt(),
+                0xFF0000FF.toInt(),
+                0xFFFFFF00.toInt(),
+            )
         val width = 8
         val height = 8
         val pixels = IntArray(width * height) { i -> colors[i % colors.size] }
@@ -38,14 +39,15 @@ class MedianCutQuantizerTest {
     fun quantize_reducesHighColorGradientWithinReasonableError() {
         val width = 64
         val height = 64
-        val pixels = IntArray(width * height) { i ->
-            val x = i % width
-            val y = i / width
-            val r = (x * 4).coerceAtMost(255)
-            val g = (y * 4).coerceAtMost(255)
-            val b = ((x + y) * 2).coerceAtMost(255)
-            (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-        }
+        val pixels =
+            IntArray(width * height) { i ->
+                val x = i % width
+                val y = i / width
+                val r = (x * 4).coerceAtMost(255)
+                val g = (y * 4).coerceAtMost(255)
+                val b = ((x + y) * 2).coerceAtMost(255)
+                (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
 
         val noDither = MedianCutQuantizer.quantize(pixels, width, height, dither = false)
         val dithered = MedianCutQuantizer.quantize(pixels, width, height, dither = true)
@@ -56,6 +58,9 @@ class MedianCutQuantizerTest {
 
         // Verify palette covers the gradient space (not collapsed to one color).
         val distinctIndices = noDither.colorIndices.map { it.toInt() and 0xFF }.toSet()
-        assertTrue("Expected diverse palette usage, got ${distinctIndices.size}", distinctIndices.size > 32)
+        assertTrue(
+            "Expected diverse palette usage, got ${distinctIndices.size}",
+            distinctIndices.size > 32,
+        )
     }
 }

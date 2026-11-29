@@ -15,9 +15,9 @@ import dev.mowery.cliploop.conversion.android.VideoMetadataSource
 import dev.mowery.cliploop.model.ConversionProgress
 import dev.mowery.cliploop.model.ConversionSettings
 import dev.mowery.cliploop.model.OutputFormat
-import dev.mowery.cliploop.model.WebmCodec
 import dev.mowery.cliploop.storage.GallerySaver
 import dev.mowery.cliploop.storage.MediaStoreSaver
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,8 +29,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Coordinates video selection, conversion settings, execution, cancellation,
- * and gallery persistence without holding Activity references.
+ * Coordinates video selection, conversion settings, execution, cancellation, and gallery
+ * persistence without holding Activity references.
  */
 class MainViewModel(
     private val metadataSource: VideoMetadataSource,
@@ -59,14 +59,24 @@ class MainViewModel(
                     savedUri = null,
                 )
             }
-            try {
+            runCatchingStageError(
+                onFailure = { msg ->
+                    _uiState.update {
+                        it.copy(
+                            stage = ScreenStage.HOME,
+                            errorMessage = msg ?: "Unable to read the selected video.",
+                        )
+                    }
+                }
+            ) {
                 val metadata = metadataSource.extractMetadata(uri)
                 val thumb = metadataSource.extractPreviewThumbnail(uri, timeUs = 0L, maxWidth = 640)
-                val defaults = ConversionSettings.defaultsFor(
-                    format = OutputFormat.GIF,
-                    durationMs = metadata.durationMs,
-                    hasAudio = metadata.hasAudio,
-                )
+                val defaults =
+                    ConversionSettings.defaultsFor(
+                        format = OutputFormat.GIF,
+                        durationMs = metadata.durationMs,
+                        hasAudio = metadata.hasAudio,
+                    )
                 _uiState.update {
                     it.copy(
                         stage = ScreenStage.EDITOR,
@@ -79,15 +89,6 @@ class MainViewModel(
                         errorMessage = null,
                     )
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                _uiState.update {
-                    it.copy(
-                        stage = ScreenStage.HOME,
-                        errorMessage = t.message ?: "Unable to read the selected video.",
-                    )
-                }
             }
         }
     }
@@ -96,52 +97,24 @@ class MainViewModel(
         val meta = _uiState.value.metadata ?: return
         val current = _uiState.value.settings
         val freshDefaults = ConversionSettings.defaultsFor(format, meta.durationMs, meta.hasAudio)
-        val updated = if (current != null) {
-            freshDefaults.copy(
-                startMs = current.startMs,
-                endMs = current.endMs,
-                loopCount = current.loopCount,
-            ).validated(meta.durationMs)
-        } else {
-            freshDefaults
-        }
+        val updated =
+            if (current != null) {
+                freshDefaults
+                    .copy(
+                        startMs = current.startMs,
+                        endMs = current.endMs,
+                        loopCount = current.loopCount,
+                    )
+                    .validated(meta.durationMs)
+            } else {
+                freshDefaults
+            }
         _uiState.update { it.copy(settings = updated, errorMessage = null) }
     }
 
-    fun onTrimRangeChanged(startMs: Long, endMs: Long) {
-        updateSettings { it.copy(startMs = startMs, endMs = endMs) }
-    }
-
-    fun onFpsChanged(fps: Int) {
-        updateSettings { it.copy(fps = fps) }
-    }
-
-    fun onMaxDimensionChanged(maxDimensionPx: Int?) {
-        updateSettings { it.copy(maxDimensionPx = maxDimensionPx) }
-    }
-
-    fun onQualityChanged(quality: Int) {
-        updateSettings { it.copy(quality = quality) }
-    }
-
-    fun onLoopChanged(loopInfinitely: Boolean) {
-        updateSettings { it.copy(loopCount = if (loopInfinitely) 0 else 1) }
-    }
-
-    fun onDitherChanged(dither: Boolean) {
-        updateSettings { it.copy(dither = dither) }
-    }
-
-    fun onLosslessWebpChanged(lossless: Boolean) {
-        updateSettings { it.copy(losslessWebp = lossless) }
-    }
-
-    fun onWebmCodecChanged(codec: WebmCodec) {
-        updateSettings { it.copy(webmCodec = codec) }
-    }
-
-    fun onIncludeAudioChanged(includeAudio: Boolean) {
-        updateSettings { it.copy(includeAudio = includeAudio) }
+    fun onSettingsChange(updated: ConversionSettings) {
+        val meta = _uiState.value.metadata ?: return
+        _uiState.update { it.copy(settings = updated.validated(meta.durationMs)) }
     }
 
     fun startConversion() {
@@ -160,21 +133,34 @@ class MainViewModel(
                 )
             }
             try {
-                val result = videoConverter.convert(meta, settings) { progress ->
-                    _uiState.update { state ->
-                        if (state.stage == ScreenStage.CONVERTING) {
-                            state.copy(progress = progress)
-                        } else {
-                            state
+                runCatchingStageError(
+                    onFailure = { msg ->
+                        _uiState.update {
+                            it.copy(
+                                stage = ScreenStage.EDITOR,
+                                progress = null,
+                                errorMessage = msg ?: "Conversion failed.",
+                            )
                         }
                     }
-                }
-                _uiState.update {
-                    it.copy(
-                        stage = ScreenStage.RESULT,
-                        result = result,
-                        progress = null,
-                    )
+                ) {
+                    val result =
+                        videoConverter.convert(meta, settings) { progress ->
+                            _uiState.update { state ->
+                                if (state.stage == ScreenStage.CONVERTING) {
+                                    state.copy(progress = progress)
+                                } else {
+                                    state
+                                }
+                            }
+                        }
+                    _uiState.update {
+                        it.copy(
+                            stage = ScreenStage.RESULT,
+                            result = result,
+                            progress = null,
+                        )
+                    }
                 }
             } catch (_: CancellationException) {
                 _uiState.update {
@@ -182,14 +168,6 @@ class MainViewModel(
                         stage = ScreenStage.EDITOR,
                         progress = null,
                         snackbarMessage = "Conversion cancelled.",
-                    )
-                }
-            } catch (t: Throwable) {
-                _uiState.update {
-                    it.copy(
-                        stage = ScreenStage.EDITOR,
-                        progress = null,
-                        errorMessage = t.message ?: "Conversion failed.",
                     )
                 }
             }
@@ -208,22 +186,22 @@ class MainViewModel(
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
-            try {
+            runCatchingStageError(
+                onFailure = { msg ->
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = msg ?: "Could not save file to gallery.",
+                        )
+                    }
+                }
+            ) {
                 val savedUri = gallerySaver.save(result)
                 _uiState.update {
                     it.copy(
                         isSaving = false,
                         savedUri = savedUri,
                         snackbarMessage = "Saved to gallery (${result.format.displayName}).",
-                    )
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                _uiState.update {
-                    it.copy(
-                        isSaving = false,
-                        errorMessage = t.message ?: "Could not save file to gallery.",
                     )
                 }
             }
@@ -286,14 +264,20 @@ class MainViewModel(
         val current = _uiState.value
         if (current.gplLicenseText != null && current.apacheLicenseText != null) return
         viewModelScope.launch {
-            val gpl = current.gplLicenseText ?: loadLicenseOrDefault(
-                loader = gplLicenseLoader,
-                fallback = "GNU General Public License v3.0 (see LICENSE in source repository).",
-            )
-            val apache = current.apacheLicenseText ?: loadLicenseOrDefault(
-                loader = apacheLicenseLoader,
-                fallback = "Apache License, Version 2.0 (see https://www.apache.org/licenses/LICENSE-2.0.txt).",
-            )
+            val gpl =
+                current.gplLicenseText
+                    ?: loadLicenseOrDefault(
+                        loader = gplLicenseLoader,
+                        fallback =
+                            "GNU General Public License v3.0 (see LICENSE in source repository).",
+                    )
+            val apache =
+                current.apacheLicenseText
+                    ?: loadLicenseOrDefault(
+                        loader = apacheLicenseLoader,
+                        fallback =
+                            "Apache License, Version 2.0 (see https://www.apache.org/licenses/LICENSE-2.0.txt).",
+                    )
             _uiState.update { it.copy(gplLicenseText = gpl, apacheLicenseText = apache) }
         }
     }
@@ -301,21 +285,30 @@ class MainViewModel(
     private suspend fun loadLicenseOrDefault(
         loader: suspend () -> String,
         fallback: String,
-    ): String {
-        return try {
-            loader()
+    ): String = runCatching {
+        loader()
+    }
+        .onFailure { if (it is CancellationException) throw it }
+        .getOrDefault(fallback)
+
+    private suspend inline fun runCatchingStageError(
+        crossinline onFailure: (String?) -> Unit,
+        crossinline block: suspend () -> Unit,
+    ) {
+        try {
+            block()
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
-            fallback
-        }
-    }
-
-    private inline fun updateSettings(transform: (ConversionSettings) -> ConversionSettings) {
-        val meta = _uiState.value.metadata ?: return
-        _uiState.update { state ->
-            val current = state.settings ?: return@update state
-            state.copy(settings = transform(current).validated(meta.durationMs))
+        } catch (e: IOException) {
+            onFailure(e.message)
+        } catch (e: IllegalStateException) {
+            onFailure(e.message)
+        } catch (e: IllegalArgumentException) {
+            onFailure(e.message)
+        } catch (e: SecurityException) {
+            onFailure(e.message)
+        } catch (e: UnsupportedOperationException) {
+            onFailure(e.message)
         }
     }
 
@@ -331,19 +324,22 @@ class MainViewModel(
                         gallerySaver = MediaStoreSaver(appContext),
                         gplLicenseLoader = {
                             withContext(Dispatchers.IO) {
-                                appContext.resources.openRawResource(R.raw.gpl_v3)
+                                appContext.resources
+                                    .openRawResource(R.raw.gpl_v3)
                                     .bufferedReader()
                                     .use { it.readText() }
                             }
                         },
                         apacheLicenseLoader = {
                             withContext(Dispatchers.IO) {
-                                appContext.resources.openRawResource(R.raw.apache_2_0)
+                                appContext.resources
+                                    .openRawResource(R.raw.apache_2_0)
                                     .bufferedReader()
                                     .use { it.readText() }
                             }
                         },
-                    ) as T
+                    )
+                        as T
                 }
             }
         }

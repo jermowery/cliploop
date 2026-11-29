@@ -9,9 +9,7 @@ import kotlin.math.roundToLong
 /** Pure geometry, sampling, and bitrate calculations for video conversions. */
 object GeometryUtils {
 
-    /**
-     * Returns `(width, height)` after applying [rotationDegrees] (90/270 swaps axes).
-     */
+    /** Returns `(width, height)` after applying [rotationDegrees] (90/270 swaps axes). */
     fun effectiveDimensions(width: Int, height: Int, rotationDegrees: Int): Pair<Int, Int> {
         val normalized = ((rotationDegrees % 360) + 360) % 360
         return if (normalized == 90 || normalized == 270) {
@@ -22,8 +20,8 @@ object GeometryUtils {
     }
 
     /**
-     * Computes scaled output dimensions that preserve aspect ratio, never upscale,
-     * and align both axes to multiples of [alignment] (minimum [alignment]).
+     * Computes scaled output dimensions that preserve aspect ratio, never upscale, and align both
+     * axes to multiples of [alignment] (minimum [alignment]).
      */
     fun computeScaledDimensions(
         sourceWidth: Int,
@@ -40,11 +38,12 @@ object GeometryUtils {
         val (orientedW, orientedH) = effectiveDimensions(sourceWidth, sourceHeight, rotationDegrees)
         val longestSide = max(orientedW, orientedH)
 
-        val scale = if (maxDimensionPx != null && maxDimensionPx > 0 && longestSide > maxDimensionPx) {
-            maxDimensionPx.toDouble() / longestSide.toDouble()
-        } else {
-            1.0
-        }
+        val scale =
+            if (maxDimensionPx != null && maxDimensionPx > 0 && longestSide > maxDimensionPx) {
+                maxDimensionPx.toDouble() / longestSide.toDouble()
+            } else {
+                1.0
+            }
 
         val rawW = (orientedW * scale).roundToInt()
         val rawH = (orientedH * scale).roundToInt()
@@ -57,9 +56,7 @@ object GeometryUtils {
         return max(alignment, aligned)
     }
 
-    /**
-     * Generates monotonic sample timestamps in microseconds across `[startMs, endMs]` at [fps].
-     */
+    /** Generates monotonic sample timestamps in microseconds across `[startMs, endMs]` at [fps]. */
     fun computeSampleTimestampsUs(startMs: Long, endMs: Long, fps: Int): List<Long> {
         require(fps > 0) { "fps must be positive: $fps" }
         val safeStartMs = startMs.coerceAtLeast(0L)
@@ -80,11 +77,13 @@ object GeometryUtils {
     }
 
     /**
-     * Estimates target WebM video bitrate in bits per second based on resolution, [fps], and [quality] (1..100).
+     * Estimates target WebM video bitrate in bits per second based on resolution, [fps], and
+     * [quality] (1..100).
      */
     fun estimateWebmBitrateBps(width: Int, height: Int, fps: Int, quality: Int): Int {
         val pixelsPerSec = width.toDouble() * height.toDouble() * fps.coerceAtLeast(1).toDouble()
-        // Baseline ~0.07 bpp at quality=50, scaling from ~0.03 bpp (quality=1) to ~0.16 bpp (quality=100).
+        // Baseline ~0.07 bpp at quality=50, scaling from ~0.03 bpp (quality=1) to ~0.16 bpp
+        // (quality=100).
         val q = quality.coerceIn(1, 100) / 100.0
         val bitsPerPixel = 0.03 + (0.13 * q * q + 0.04 * q)
         val rawBitrate = (pixelsPerSec * bitsPerPixel).roundToInt()

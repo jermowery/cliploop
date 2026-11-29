@@ -11,8 +11,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /**
- * Extracts normalized `ARGB_8888` frames of exact `[targetWidth] x [targetHeight]`
- * at the given microsecond timestamps, recycling intermediate bitmaps promptly.
+ * Extracts normalized `ARGB_8888` frames of exact `[targetWidth] x [targetHeight]` at the given
+ * microsecond timestamps, recycling intermediate bitmaps promptly.
  */
 object VideoFrameExtractor {
 
@@ -32,17 +32,22 @@ object VideoFrameExtractor {
             for ((index, timeUs) in timestampsUs.withIndex()) {
                 currentCoroutineContext().ensureActive()
 
-                val rawFrame = retriever.getScaledFrameAtTime(
-                    timeUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST,
-                    targetWidth,
-                    targetHeight,
-                ) ?: retriever.getScaledFrameAtTime(
-                    timeUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    targetWidth,
-                    targetHeight,
-                ) ?: throw IllegalStateException("Failed to decode frame at ${timeUs / 1000L} ms")
+                val rawFrame =
+                    retriever.getScaledFrameAtTime(
+                        timeUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST,
+                        targetWidth,
+                        targetHeight,
+                    )
+                        ?: retriever.getScaledFrameAtTime(
+                            timeUs,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            targetWidth,
+                            targetHeight,
+                        )
+                        ?: throw IllegalStateException(
+                            "Failed to decode frame at ${timeUs / 1000L} ms"
+                        )
 
                 val normalized = normalizeBitmap(rawFrame, targetWidth, targetHeight)
                 try {

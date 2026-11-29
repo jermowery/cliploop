@@ -28,27 +28,25 @@ class MainActivity : ComponentActivity() {
         MainViewModel.factory(applicationContext)
     }
 
-    private val photoPickerLauncher = registerForActivityResult(
-        ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) {
-            viewModel.onVideoSelected(uri)
-        }
-    }
-
-    private val documentPickerLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
+    private val photoPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) {
+                viewModel.onVideoSelected(uri)
             }
-            viewModel.onVideoSelected(uri)
         }
-    }
+
+    private val documentPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                viewModel.onVideoSelected(uri)
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,22 +67,16 @@ class MainActivity : ComponentActivity() {
                         state = uiState,
                         onPickFromPhotos = {
                             photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+                                PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.VideoOnly
+                                )
                             )
                         },
                         onBrowseFiles = {
                             documentPickerLauncher.launch(arrayOf("video/*"))
                         },
-                        onFormatSelected = viewModel::onFormatSelected,
-                        onTrimRangeChanged = viewModel::onTrimRangeChanged,
-                        onFpsChanged = viewModel::onFpsChanged,
-                        onMaxDimensionChanged = viewModel::onMaxDimensionChanged,
-                        onQualityChanged = viewModel::onQualityChanged,
-                        onLoopChanged = viewModel::onLoopChanged,
-                        onDitherChanged = viewModel::onDitherChanged,
-                        onLosslessWebpChanged = viewModel::onLosslessWebpChanged,
-                        onWebmCodecChanged = viewModel::onWebmCodecChanged,
-                        onIncludeAudioChanged = viewModel::onIncludeAudioChanged,
+                        onFormatChange = viewModel::onFormatSelected,
+                        onSettingsChange = viewModel::onSettingsChange,
                         onStartConversion = viewModel::startConversion,
                         onCancelConversion = viewModel::cancelConversion,
                         onSaveToGallery = viewModel::saveToGallery,

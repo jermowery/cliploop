@@ -13,6 +13,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check SPDX license headers
+        run: |
+          MISSING_SPDX=$(
+            {
+              find app/src -name "*.kt" -print0
+              find scripts -maxdepth 1 \( -name "*.sh" -o -name "*.py" \) -print0
+            } | xargs -0 grep -LE "SPDX-License-Identifier: (GPL-3\.0-or-later|Apache-2\.0)" || true
+          )
+          if [[ -n "$MISSING_SPDX" ]]; then
+            echo "Missing SPDX-License-Identifier header in:" >&2
+            echo "$MISSING_SPDX" >&2
+            exit 1
+          fi
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -22,8 +36,8 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run unit tests and lint
-        run: ./gradlew testDebugUnitTest lintDebug --stacktrace
+      - name: Run formatting, static analysis, unit tests, and strict lint
+        run: ./gradlew spotlessCheck detekt testDebugUnitTest lintDebug --stacktrace
 
       - name: Build debug APK and release AAB
         run: ./gradlew assembleDebug bundleRelease --stacktrace
@@ -61,7 +75,7 @@ jobs:
           print(f"Compliance checks passed: 16KB aligned, manifest uses-permissions={perms}")
           PY
 
-      - name: Upload test and lint reports on failure
+      - name: Upload test, Detekt, and lint reports on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:

@@ -78,8 +78,8 @@ jobs:
             echo "has_signing=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Run unit tests and lint
-        run: ./gradlew testDebugUnitTest lintDebug -PversionName="${{ steps.version.outputs.version_name }}" -PversionCode="${{ steps.version.outputs.version_code }}"
+      - name: Run formatting, static analysis, unit tests, and strict lint
+        run: ./gradlew spotlessCheck detekt testDebugUnitTest lintDebug -PversionName="${{ steps.version.outputs.version_name }}" -PversionCode="${{ steps.version.outputs.version_code }}"
 
       - name: Build release APK and App Bundle
         env:

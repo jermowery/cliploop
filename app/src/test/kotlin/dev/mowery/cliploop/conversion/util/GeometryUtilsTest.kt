@@ -20,21 +20,46 @@ class GeometryUtilsTest {
     fun computeScaledDimensions_preservesAspectRatioAndNeverUpscales() {
         assertEquals(
             640 to 480,
-            GeometryUtils.computeScaledDimensions(640, 480, 0, maxDimensionPx = 1080, alignment = 2),
+            GeometryUtils.computeScaledDimensions(
+                640,
+                480,
+                0,
+                maxDimensionPx = 1080,
+                alignment = 2,
+            ),
         )
         assertEquals(
             480 to 270,
-            GeometryUtils.computeScaledDimensions(1920, 1080, 0, maxDimensionPx = 480, alignment = 2),
+            GeometryUtils.computeScaledDimensions(
+                1920,
+                1080,
+                0,
+                maxDimensionPx = 480,
+                alignment = 2,
+            ),
         )
         assertEquals(
             270 to 480,
-            GeometryUtils.computeScaledDimensions(1920, 1080, 90, maxDimensionPx = 480, alignment = 2),
+            GeometryUtils.computeScaledDimensions(
+                1920,
+                1080,
+                90,
+                maxDimensionPx = 480,
+                alignment = 2,
+            ),
         )
     }
 
     @Test
     fun computeScaledDimensions_alignsOddDimensionsToEven() {
-        val (w, h) = GeometryUtils.computeScaledDimensions(1001, 501, 0, maxDimensionPx = null, alignment = 2)
+        val (w, h) =
+            GeometryUtils.computeScaledDimensions(
+                1001,
+                501,
+                0,
+                maxDimensionPx = null,
+                alignment = 2,
+            )
         assertEquals(0, w % 2)
         assertEquals(0, h % 2)
         assertEquals(1000 to 500, w to h)
@@ -42,7 +67,8 @@ class GeometryUtilsTest {
 
     @Test
     fun computeSampleTimestampsUs_spansTrimWindowMonotonically() {
-        val stamps = GeometryUtils.computeSampleTimestampsUs(startMs = 1_000L, endMs = 3_000L, fps = 10)
+        val stamps =
+            GeometryUtils.computeSampleTimestampsUs(startMs = 1_000L, endMs = 3_000L, fps = 10)
         assertEquals(20, stamps.size)
         assertEquals(1_000_000L, stamps.first())
         assertTrue(stamps.last() <= 3_000_000L)
