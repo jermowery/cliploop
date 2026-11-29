@@ -14,7 +14,7 @@ on:
         description: 'Google Play track'
         required: true
         type: choice
-        default: internal
+        default: production
         options:
           - internal
           - alpha
@@ -172,7 +172,7 @@ jobs:
           mappingFile: app/build/outputs/mapping/release/mapping.txt
           debugSymbols: ${{ steps.stage.outputs.has_embedded_symbols == 'true' && '' || format('dist/cliploop-{0}-native-debug-symbols.zip', steps.version.outputs.version_name) }}
           whatsNewDirectory: distribution/whatsnew
-          track: ${{ github.event.inputs.track || 'internal' }}
+          track: ${{ github.event.inputs.track || 'production' }}
           status: ${{ github.event.inputs.status || 'completed' }}
 
       - name: Sync Play Store listing text and graphics
