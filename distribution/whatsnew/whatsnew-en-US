@@ -1,3 +1,4 @@
-ClipLoop 1.3.2:
-- Restored Floyd-Steinberg dithering and hardware-scaled frame extraction for crisp GIF output quality.
-- Fixed GIF frame timing with cumulative centisecond delays so playback duration matches the original video clip.
+ClipLoop 1.4.0:
+- Fixed choppy/skipped frames on HEVC, screen recordings, and sparse-keyframe videos using sequential hardware Surface decoding.
+- Conversions now run in a foreground service so switching apps no longer cancels or resets active encoding.
+- Added an optional progress notification button during encoding on Android 13+ (never requested on app launch).
