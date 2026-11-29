@@ -76,4 +76,46 @@ class GifEncoderTest {
         val text = String(out.toByteArray(), Charsets.ISO_8859_1)
         assertTrue(!text.contains("NETSCAPE2.0"))
     }
+
+    @Test
+    fun encodeFrameBytesAndWriteEncodedFrame_producesDecodableGif() {
+        val width = 32
+        val height = 24
+        val scratch = GifFrameScratch()
+        val f0 =
+            GifEncoder.encodeFrameBytes(
+                argb = IntArray(width * height) { 0xFFCC3311.toInt() },
+                width = width,
+                height = height,
+                delayMs = 50,
+                dither = false,
+                scratch = scratch,
+            )
+        val f1 =
+            GifEncoder.encodeFrameBytes(
+                argb = IntArray(width * height) { 0xFF1133CC.toInt() },
+                width = width,
+                height = height,
+                delayMs = 50,
+                dither = true,
+                scratch = scratch,
+            )
+
+        val out = ByteArrayOutputStream()
+        GifEncoder(out, width, height, loopCount = 0).use { encoder ->
+            encoder.writeEncodedFrame(f0)
+            encoder.writeEncodedFrame(f1)
+        }
+
+        val reader = ImageIO.getImageReadersByFormatName("gif").next()
+        try {
+            ImageIO.createImageInputStream(ByteArrayInputStream(out.toByteArray())).use { stream ->
+                reader.input = stream
+                assertEquals(2, reader.getNumImages(true))
+                assertEquals(0xCC3311, reader.read(0).getRGB(4, 4) and 0x00FFFFFF)
+            }
+        } finally {
+            reader.dispose()
+        }
+    }
 }

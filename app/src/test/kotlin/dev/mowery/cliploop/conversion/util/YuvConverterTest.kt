@@ -72,4 +72,92 @@ class YuvConverterTest {
         assertTrue("Expected U near 90, got $uVal", uVal in 86..94)
         assertTrue("Expected V near 240, got $vVal", vVal in 236..244)
     }
+
+    @Test
+    fun yuv420ToScaledArgb_handlesCropAndAllFourRotationsCorrectly() {
+        // 4x4 buffer with 2x2 valid crop at (2, 2): top-left is bright, bottom-right is dark.
+        val yStride = 6
+        val uvStride = 4
+        val yPlane = ByteArray(yStride * 4)
+        // Populate 2x2 crop starting at (cropLeft=2, cropTop=2):
+        // (2,2)=200 (TL), (3,2)=160 (TR), (2,3)=100 (BL), (3,3)=40 (BR)
+        yPlane[2 * yStride + 2] = 200.toByte()
+        yPlane[2 * yStride + 3] = 160.toByte()
+        yPlane[3 * yStride + 2] = 100.toByte()
+        yPlane[3 * yStride + 3] = 40.toByte()
+
+        val uPlane = ByteArray(uvStride * 2) { 128.toByte() }
+        val vPlane = ByteArray(uvStride * 2) { 128.toByte() }
+
+        fun topLeftLuma(rotation: Int): Int {
+            val planes =
+                Yuv420Planes(
+                    y = yPlane,
+                    u = uPlane,
+                    v = vPlane,
+                    yRowStride = yStride,
+                    uvRowStride = uvStride,
+                    uvPixelStride = 1,
+                    geometry = YuvGeometry(2, 2, 2, 2, rotation),
+                )
+            val out = IntArray(4)
+            YuvConverter.yuv420ToScaledArgb(
+                planes,
+                targetWidth = 2,
+                targetHeight = 2,
+                outArgb = out,
+            )
+            return out[0] and 0xFF
+        }
+
+        val l0 = topLeftLuma(0) // comes from (2,2) -> 200
+        val l90 = topLeftLuma(90) // comes from (2,3) -> 100
+        val l180 = topLeftLuma(180) // comes from (3,3) -> 40
+        val l270 = topLeftLuma(270) // comes from (3,2) -> 160
+
+        assertTrue(
+            "rot 0 expected > rot 270 > rot 90 > rot 180",
+            l0 > l270 && l270 > l90 && l90 > l180,
+        )
+    }
+
+    @Test
+    fun scaleRotateYuv420_scalesAndRotatesDirectlyIntoTargetBuffers() {
+        val y = ByteArray(4 * 4) { idx -> (40 + idx * 10).toByte() }
+        val u = ByteArray(4 * 2) { 90.toByte() }
+        val v = ByteArray(4 * 2) { 210.toByte() }
+        val planes =
+            Yuv420Planes(
+                y = y,
+                u = u,
+                v = v,
+                yRowStride = 4,
+                uvRowStride = 4,
+                uvPixelStride = 2,
+                geometry = YuvGeometry(0, 0, 4, 4, rotationDegrees = 90),
+            )
+        val outY = ByteBuffer.allocate(2 * 2)
+        val outU = ByteBuffer.allocate(1)
+        val outV = ByteBuffer.allocate(1)
+
+        YuvConverter.scaleRotateYuv420(
+            planes = planes,
+            targetWidth = 2,
+            targetHeight = 2,
+            target =
+                YuvOutputTarget(
+                    outY,
+                    outU,
+                    outV,
+                    yRowStride = 2,
+                    uvRowStride = 1,
+                    uvPixelStride = 1,
+                ),
+        )
+
+        assertEquals(90, outU.get(0).toInt() and 0xFF)
+        assertEquals(210, outV.get(0).toInt() and 0xFF)
+        // Bottom-left of source rotated 90 deg CW lands at top-left.
+        assertTrue((outY.get(0).toInt() and 0xFF) > (outY.get(1).toInt() and 0xFF))
+    }
 }

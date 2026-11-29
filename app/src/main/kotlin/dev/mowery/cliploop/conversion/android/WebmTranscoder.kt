@@ -11,6 +11,7 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import dev.mowery.cliploop.conversion.util.GeometryUtils
 import dev.mowery.cliploop.conversion.util.YuvConverter
+import dev.mowery.cliploop.conversion.util.YuvOutputTarget
 import dev.mowery.cliploop.model.ConversionProgress
 import dev.mowery.cliploop.model.ConversionResult
 import dev.mowery.cliploop.model.ConversionSettings
@@ -19,8 +20,12 @@ import dev.mowery.cliploop.model.VideoMetadata
 import java.io.File
 import java.nio.ByteBuffer
 import kotlin.math.roundToLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 
 /**
  * Pure Kotlin + Android `MediaCodec`/`MediaMuxer` WebM encoder (VP8 or VP9 video, plus optional
@@ -193,26 +198,49 @@ class WebmTranscoder(context: Context) {
         onProgress: (ConversionProgress) -> Unit,
     ) {
         val bufferInfo = MediaCodec.BufferInfo()
-        val argbPixels = IntArray(targetWidth * targetHeight)
+        val total = timestampsUs.size
 
-        VideoFrameExtractor.extractFrames(
-            context = appContext,
-            uri = metadata.uri,
-            timestampsUs = timestampsUs,
-            targetWidth = targetWidth,
-            targetHeight = targetHeight,
-        ) { index, total, bitmap ->
-            currentCoroutineContext().ensureActive()
-            bitmap.getPixels(argbPixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
-            feedVideoFrame(encoder, argbPixels, targetWidth, targetHeight, index * frameDurationUs)
-            drainVideoEncoder(encoder, session, bufferInfo, endOfStream = false)
-            onProgress(
-                ConversionProgress(
-                    currentFrame = index + 1,
-                    totalFrames = total,
-                    statusText = "Encoding WebM frame ${index + 1} of $total",
+        coroutineScope {
+            val frameChannel = Channel<ExtractedVideoFrame>(capacity = 2)
+            launch {
+                var completed = false
+                try {
+                    VideoFrameExtractor.extractVideoFrames(
+                        context = appContext,
+                        uri = metadata.uri,
+                        timestampsUs = timestampsUs,
+                        targetWidth = targetWidth,
+                        targetHeight = targetHeight,
+                        rotationDegrees = metadata.rotationDegrees,
+                    ) { frame ->
+                        frameChannel.send(frame)
+                    }
+                    completed = true
+                } finally {
+                    frameChannel.close(
+                        if (completed) null else CancellationException("Frame extraction aborted")
+                    )
+                }
+            }
+
+            for (frame in frameChannel) {
+                currentCoroutineContext().ensureActive()
+                feedVideoFrame(
+                    encoder = encoder,
+                    frame = frame,
+                    targetWidth = targetWidth,
+                    targetHeight = targetHeight,
+                    ptsUs = frame.index * frameDurationUs,
                 )
-            )
+                drainVideoEncoder(encoder, session, bufferInfo, endOfStream = false)
+                onProgress(
+                    ConversionProgress(
+                        currentFrame = frame.index + 1,
+                        totalFrames = total,
+                        statusText = "Encoding WebM frame ${frame.index + 1} of $total",
+                    )
+                )
+            }
         }
 
         val eosInputIndex = dequeueInputBufferCancellable(encoder)
@@ -220,7 +248,7 @@ class WebmTranscoder(context: Context) {
             eosInputIndex,
             0,
             0,
-            timestampsUs.size * frameDurationUs,
+            total * frameDurationUs,
             MediaCodec.BUFFER_FLAG_END_OF_STREAM,
         )
         drainVideoEncoder(encoder, session, bufferInfo, endOfStream = true)
@@ -229,33 +257,53 @@ class WebmTranscoder(context: Context) {
 
     private suspend fun feedVideoFrame(
         encoder: MediaCodec,
-        argbPixels: IntArray,
+        frame: ExtractedVideoFrame,
         targetWidth: Int,
         targetHeight: Int,
         ptsUs: Long,
     ) {
         val inputIndex = dequeueInputBufferCancellable(encoder)
+        val inputBufferSize =
+            encoder.getInputBuffer(inputIndex)?.capacity() ?: (targetWidth * targetHeight * 3 / 2)
         val inputImage =
             checkNotNull(encoder.getInputImage(inputIndex)) {
                 "Encoder did not provide YUV InputImage"
             }
         try {
             val planes = inputImage.planes
-            YuvConverter.argbToYuv420(
-                argb = argbPixels,
-                width = targetWidth,
-                height = targetHeight,
-                yOut = planes[0].buffer,
-                uOut = planes[1].buffer,
-                vOut = planes[2].buffer,
-                yRowStride = planes[0].rowStride,
-                uvRowStride = planes[1].rowStride,
-                uvPixelStride = planes[1].pixelStride,
-            )
+            val yuv = frame.yuv
+            if (yuv != null) {
+                YuvConverter.scaleRotateYuv420(
+                    planes = yuv,
+                    targetWidth = targetWidth,
+                    targetHeight = targetHeight,
+                    target =
+                        YuvOutputTarget(
+                            yOut = planes[0].buffer,
+                            uOut = planes[1].buffer,
+                            vOut = planes[2].buffer,
+                            yRowStride = planes[0].rowStride,
+                            uvRowStride = planes[1].rowStride,
+                            uvPixelStride = planes[1].pixelStride,
+                        ),
+                )
+            } else {
+                YuvConverter.argbToYuv420(
+                    argb = checkNotNull(frame.fallbackArgb),
+                    width = targetWidth,
+                    height = targetHeight,
+                    yOut = planes[0].buffer,
+                    uOut = planes[1].buffer,
+                    vOut = planes[2].buffer,
+                    yRowStride = planes[0].rowStride,
+                    uvRowStride = planes[1].rowStride,
+                    uvPixelStride = planes[1].pixelStride,
+                )
+            }
         } finally {
             inputImage.close()
         }
-        encoder.queueInputBuffer(inputIndex, 0, 0, ptsUs, 0)
+        encoder.queueInputBuffer(inputIndex, 0, inputBufferSize, ptsUs, 0)
     }
 
     private fun drainVideoEncoder(
