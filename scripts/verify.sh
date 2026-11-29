@@ -18,6 +18,9 @@ if [[ -n "$MISSING_SPDX" ]]; then
   exit 1
 fi
 
+echo "==> Checking for hardcoded user-facing UI strings..."
+python3 scripts/check-hardcoded-strings.py
+
 echo "==> Running Spotless (ktfmt), Detekt (Compose rules), unit tests, strict lint, debug APK, and release AAB..."
 ./gradlew spotlessCheck detekt testDebugUnitTest lintDebug assembleDebug bundleRelease --no-daemon
 

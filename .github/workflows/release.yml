@@ -78,6 +78,9 @@ jobs:
             echo "has_signing=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check for hardcoded UI strings
+        run: python3 scripts/check-hardcoded-strings.py
+
       - name: Run formatting, static analysis, unit tests, and strict lint
         run: ./gradlew spotlessCheck detekt testDebugUnitTest lintDebug -PversionName="${{ steps.version.outputs.version_name }}" -PversionCode="${{ steps.version.outputs.version_code }}"
 
