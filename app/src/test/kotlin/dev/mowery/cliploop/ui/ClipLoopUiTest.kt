@@ -4,9 +4,11 @@ package dev.mowery.cliploop.ui
 
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -224,9 +226,11 @@ class ClipLoopUiTest {
         }
 
         composeRule.onNodeWithText("demo_clip.mp4").assertIsDisplayed()
-        composeRule.onNodeWithTag("format_WEBP").performClick()
+        composeRule.onNodeWithText("1280×720").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Resolution preset Original").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("format_WEBP").performScrollTo().performClick()
         assertEquals(OutputFormat.WEBP, selectedFormat)
-        composeRule.onNodeWithTag("format_WEBM").performClick()
+        composeRule.onNodeWithTag("format_WEBM").performScrollTo().performClick()
         assertEquals(OutputFormat.WEBM, selectedFormat)
         composeRule.onNodeWithTag("convert_button").performScrollTo().assertIsDisplayed()
     }
