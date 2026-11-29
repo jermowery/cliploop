@@ -1,0 +1,3 @@
+ClipLoop 1.3.0:
+- Added confirmation warnings before cancelling an active conversion, leaving the editor with modified settings, or discarding an unsaved output.
+- Significantly faster GIF encoding via fused 1-pass YUV quantization, ordered Bayer dithering, zero-copy YUV plane pooling, and faster LZW compression.
