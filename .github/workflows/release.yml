@@ -102,21 +102,43 @@ jobs:
           MAP_SRC="app/build/outputs/mapping/release/mapping.txt"
           SYM_SRC="app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip"
           LIB_DIR="app/build/intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib"
+          OUT_SYM="dist/cliploop-${VER}-native-debug-symbols.zip"
           cp "$APK_SRC" "dist/cliploop-${VER}.apk"
           cp "$AAB_SRC" "dist/cliploop-${VER}.aab"
           if [[ -f "$MAP_SRC" ]]; then
             cp "$MAP_SRC" "dist/cliploop-${VER}-mapping.txt"
           fi
-          if [[ -f "$SYM_SRC" ]]; then
-            cp "$SYM_SRC" "dist/cliploop-${VER}-native-debug-symbols.zip"
-          elif [[ -d "$LIB_DIR" ]]; then
-            (cd "$LIB_DIR" && zip -r -X "${OLDPWD}/dist/cliploop-${VER}-native-debug-symbols.zip" . -x '.*' '*/.*')
-          fi
-          if unzip -l "$AAB_SRC" | grep -q 'BUNDLE-METADATA/com\.android\.tools\.build\.debugsymbols/'; then
-            echo "has_embedded_symbols=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_embedded_symbols=false" >> "$GITHUB_OUTPUT"
-          fi
+          python3 - "$AAB_SRC" "$SYM_SRC" "$LIB_DIR" "$OUT_SYM" <<'PY'
+          import os, shutil, sys, zipfile
+          aab_src, sym_src, lib_dir, out_sym = sys.argv[1:5]
+          with zipfile.ZipFile(aab_src) as z:
+              has_embedded = any(
+                  n.startswith("BUNDLE-METADATA/com.android.tools.build.debugsymbols/")
+                  and not n.endswith("/")
+                  for n in z.namelist()
+              )
+          sym_valid = False
+          if os.path.isfile(sym_src):
+              with zipfile.ZipFile(sym_src) as z:
+                  sym_valid = any(not n.endswith("/") for n in z.namelist())
+          if sym_valid:
+              shutil.copyfile(sym_src, out_sym)
+          elif os.path.isdir(lib_dir):
+              with zipfile.ZipFile(out_sym, "w", compression=zipfile.ZIP_DEFLATED) as z:
+                  for root, dirs, files in os.walk(lib_dir):
+                      dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+                      for f in sorted(files):
+                          if f.startswith("."):
+                              continue
+                          full = os.path.join(root, f)
+                          rel = os.path.relpath(full, lib_dir).replace(os.sep, "/")
+                          z.write(full, rel)
+          gh_out = os.environ.get("GITHUB_OUTPUT")
+          if gh_out:
+              with open(gh_out, "a") as fh:
+                  fh.write(f"has_embedded_symbols={'true' if has_embedded else 'false'}\n")
+          print(f"Staged symbols: has_embedded={has_embedded}, sym_zip={os.path.isfile(out_sym)}")
+          PY
           (cd dist && sha256sum * > SHA256SUMS.txt)
 
       - name: Publish GitHub Release

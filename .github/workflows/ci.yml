@@ -46,17 +46,21 @@ jobs:
         run: |
           python3 - <<'PY'
           import os, zipfile, struct, sys
-          has_so = False
+          aab_so_relpaths = []
           sym_entries = []
+          has_proguard_map = False
           with zipfile.ZipFile("app/build/outputs/bundle/release/app-release.aab") as z:
               for name in z.namelist():
-                  if name.startswith("BUNDLE-METADATA/com.android.tools.build.debugsymbols/") and name.endswith(".sym"):
+                  if name == "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map":
+                      has_proguard_map = True
+                  if name.startswith("BUNDLE-METADATA/com.android.tools.build.debugsymbols/") and not name.endswith("/"):
                       sym_entries.append(name)
                   if name.endswith(".so"):
-                      has_so = True
                       if not name.endswith("/libandroidx.graphics.path.so"):
                           print(f"Unexpected native library: {name}", file=sys.stderr)
                           sys.exit(1)
+                      if name.startswith("base/lib/"):
+                          aab_so_relpaths.append(name[len("base/lib/"):])
                       data = z.read(name)
                       if data[:4] == b"\x7fELF" and data[4] == 2:
                           e_phoff = struct.unpack_from("<Q", data, 32)[0]
@@ -68,17 +72,15 @@ jobs:
                                   if p_align < 0x4000:
                                       print(f"{name} PT_LOAD p_align {hex(p_align)} < 16KB", file=sys.stderr)
                                       sys.exit(1)
-          sdk_dir = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
-          has_ndk = bool(
-              sdk_dir
-              and os.path.isdir(os.path.join(sdk_dir, "ndk"))
-              and any(
-                  os.path.isfile(os.path.join(sdk_dir, "ndk", d, "source.properties"))
-                  for d in os.listdir(os.path.join(sdk_dir, "ndk"))
-              )
-          )
-          if has_so and has_ndk and not sym_entries:
-              print("Missing BUNDLE-METADATA native debug symbols despite installed NDK", file=sys.stderr)
+          if not has_proguard_map:
+              print("Missing R8 proguard.map in AAB BUNDLE-METADATA", file=sys.stderr)
+              sys.exit(1)
+          lib_dir = "app/build/intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib"
+          missing_fallback = [
+              rel for rel in aab_so_relpaths if not os.path.isfile(os.path.join(lib_dir, rel))
+          ]
+          if aab_so_relpaths and not sym_entries and missing_fallback:
+              print(f"Missing both embedded symbols and merged_native_libs fallback for: {missing_fallback}", file=sys.stderr)
               sys.exit(1)
           import xml.etree.ElementTree as ET
           root = ET.parse("app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml").getroot()
@@ -89,7 +91,11 @@ jobs:
                   if forbidden in p:
                       print(f"Forbidden permission in merged manifest: {p}", file=sys.stderr)
                       sys.exit(1)
-          print(f"Compliance checks passed: 16KB aligned, debugsymbols={len(sym_entries)} ({sym_entries}), has_ndk={has_ndk}, manifest uses-permissions={perms}")
+          print(
+              f"Compliance checks passed: 16KB aligned, proguard_map=True, "
+              f"embedded_symbols={len(sym_entries)}, fallback_so={len(aab_so_relpaths)}, "
+              f"manifest uses-permissions={perms}"
+          )
           PY
 
       - name: Upload test, Detekt, and lint reports on failure
