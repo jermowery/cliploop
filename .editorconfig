@@ -11,7 +11,7 @@ indent_size = 4
 [*.{kt,kts}]
 max_line_length = 100
 
-[*.{yml,yaml,xml,html,toml}]
+[*.{yml,yaml,xml,html,toml,json}]
 indent_size = 2
 
 [*.md]

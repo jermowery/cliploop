@@ -22,6 +22,7 @@ spotless {
         target(
             ".gitignore",
             ".editorconfig",
+            ".vscode/*.json",
             "config/**/*.yml",
             ".github/workflows/*.yml",
             "gradle/libs.versions.toml",
