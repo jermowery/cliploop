@@ -101,6 +101,7 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
                         timestampsUs = timestampsUs,
                         targetWidth = targetWidth,
                         targetHeight = targetHeight,
+                        rotationDegrees = metadata.rotationDegrees,
                     ) { index, total, bitmap ->
                         currentCoroutineContext().ensureActive()
                         bitmap.getPixels(
@@ -210,6 +211,7 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
             timestampsUs = timestampsUs,
             targetWidth = targetWidth,
             targetHeight = targetHeight,
+            rotationDegrees = metadata.rotationDegrees,
         ) { index, total, bitmap ->
             currentCoroutineContext().ensureActive()
             val singleFrameOut = ByteArrayOutputStream(32 * 1024)

@@ -202,6 +202,7 @@ class WebmTranscoder(context: Context) {
             timestampsUs = timestampsUs,
             targetWidth = targetWidth,
             targetHeight = targetHeight,
+            rotationDegrees = metadata.rotationDegrees,
         ) { index, total, bitmap ->
             currentCoroutineContext().ensureActive()
             bitmap.getPixels(argbPixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
