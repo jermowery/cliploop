@@ -225,4 +225,47 @@ class MainViewModelTest {
         assertTrue(!closedState.showLicensesPage)
         assertEquals(ScreenStage.EDITOR, closedState.stage)
     }
+
+    @Test
+    fun navigateBack_stepsBackwardsThroughFlowWithoutExitingPrematurely() = runTest {
+        assertTrue(!viewModel.navigateBack())
+        assertEquals(ScreenStage.HOME, viewModel.uiState.value.stage)
+
+        viewModel.onVideoSelected(Uri.parse("content://media/video/7"))
+        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
+
+        viewModel.openAbout()
+        assertTrue(viewModel.navigateBack())
+        assertTrue(!viewModel.uiState.value.showAboutDialog)
+        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
+
+        viewModel.openLicensesPage()
+        assertTrue(viewModel.navigateBack())
+        assertTrue(!viewModel.uiState.value.showLicensesPage)
+        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
+
+        val gate = CompletableDeferred<Unit>()
+        videoConverter.gate = gate
+        viewModel.startConversion()
+        assertEquals(ScreenStage.CONVERTING, viewModel.uiState.value.stage)
+
+        assertTrue(viewModel.navigateBack())
+        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
+
+        videoConverter.gate = null
+        viewModel.startConversion()
+        assertEquals(ScreenStage.RESULT, viewModel.uiState.value.stage)
+
+        assertTrue(viewModel.navigateBack())
+        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
+        assertNull(viewModel.uiState.value.result)
+        assertNotNull(viewModel.uiState.value.metadata)
+
+        assertTrue(viewModel.navigateBack())
+        assertEquals(ScreenStage.HOME, viewModel.uiState.value.stage)
+        assertNull(viewModel.uiState.value.metadata)
+        assertNull(viewModel.uiState.value.settings)
+
+        assertTrue(!viewModel.navigateBack())
+    }
 }

@@ -1,5 +1,3 @@
-ClipLoop 1.1.0:
-- Added "Open with" and "Edit with" support for opening videos directly from file managers and gallery apps.
-- Changed default output resolution to Original across GIF, WebP, and WebM.
-- Improved screen reader, Switch Access, and large-font accessibility.
-- Improved animated preview performance, lifecycle handling, and stability.
+ClipLoop 1.2.0:
+- Added live estimated output file size while adjusting format, trim, resolution, frame rate, quality, and codec options.
+- Improved Back navigation (system Back and top-bar Back arrow) to step smoothly backwards through Result -> Editor -> Home and cancel active conversions.

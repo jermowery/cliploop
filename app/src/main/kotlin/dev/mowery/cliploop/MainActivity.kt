@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
                         onDismissAbout = viewModel::dismissAbout,
                         onOpenLicenses = viewModel::openLicensesPage,
                         onCloseLicenses = viewModel::closeLicensesPage,
+                        onNavigateBack = { viewModel.navigateBack() },
                     )
                 }
             }

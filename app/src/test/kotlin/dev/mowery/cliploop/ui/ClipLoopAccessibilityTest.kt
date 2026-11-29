@@ -17,10 +17,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import dev.mowery.cliploop.model.ConversionResult
 import dev.mowery.cliploop.model.ConversionSettings
 import dev.mowery.cliploop.model.OutputFormat
 import dev.mowery.cliploop.model.VideoMetadata
 import dev.mowery.cliploop.ui.theme.ClipLoopTheme
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -181,4 +183,71 @@ class ClipLoopAccessibilityTest {
             .onNodeWithContentDescription("Open Kotlin Standard Library project website")
             .assertExists()
     }
+
+    @Test
+    fun editorScreen_exposesAccessibleBackButtonAndEstimateDescription() {
+        val metadata = sampleMetadata()
+        val settings =
+            ConversionSettings.defaultsFor(OutputFormat.GIF, metadata.durationMs, metadata.hasAudio)
+
+        setClipLoopContent(
+            state =
+                MainUiState(stage = ScreenStage.EDITOR, metadata = metadata, settings = settings)
+        )
+        composeRule
+            .onNodeWithTag("top_bar_back_button")
+            .assert(hasContentDescription("Back to home"))
+        composeRule
+            .onNodeWithTag("estimated_size_bar")
+            .assert(
+                SemanticsMatcher("has estimate description") { node ->
+                    node.config
+                        .getOrNull(SemanticsProperties.ContentDescription)
+                        ?.firstOrNull()
+                        ?.startsWith("Estimated output size about") == true
+                }
+            )
+    }
+
+    @Test
+    fun resultScreen_exposesAccessibleBackButtonDescription() {
+        val metadata = sampleMetadata()
+        val settings =
+            ConversionSettings.defaultsFor(OutputFormat.GIF, metadata.durationMs, metadata.hasAudio)
+
+        setClipLoopContent(
+            state =
+                MainUiState(
+                    stage = ScreenStage.RESULT,
+                    metadata = metadata,
+                    settings = settings,
+                    result =
+                        ConversionResult(
+                            file = File("/tmp/clip.gif"),
+                            format = OutputFormat.GIF,
+                            width = 1280,
+                            height = 720,
+                            frameCount = 36,
+                            durationMs = 3_000L,
+                            fileSizeBytes = 350_000L,
+                        ),
+                )
+        )
+        composeRule
+            .onNodeWithTag("top_bar_back_button")
+            .assert(hasContentDescription("Back to edit settings"))
+    }
+
+    private fun sampleMetadata() =
+        VideoMetadata(
+            uri = Uri.parse("content://media/video/33"),
+            displayName = "clip.mp4",
+            durationMs = 3_000L,
+            width = 1280,
+            height = 720,
+            rotationDegrees = 0,
+            frameRate = 30f,
+            hasAudio = true,
+            fileSizeBytes = 900_000L,
+        )
 }

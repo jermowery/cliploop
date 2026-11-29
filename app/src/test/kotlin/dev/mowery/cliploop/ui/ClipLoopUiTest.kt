@@ -3,6 +3,9 @@
 package dev.mowery.cliploop.ui
 
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
@@ -14,11 +17,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import dev.mowery.cliploop.conversion.util.OutputSizeEstimator
+import dev.mowery.cliploop.model.ConversionResult
 import dev.mowery.cliploop.model.ConversionSettings
 import dev.mowery.cliploop.model.OutputFormat
 import dev.mowery.cliploop.model.VideoMetadata
 import dev.mowery.cliploop.ui.theme.ClipLoopTheme
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +44,7 @@ class ClipLoopUiTest {
         onFormatChange: (OutputFormat) -> Unit = {},
         onOpenAbout: () -> Unit = {},
         onCloseLicenses: () -> Unit = {},
+        onNavigateBack: () -> Unit = {},
     ) {
         composeRule.setContent {
             ClipLoopTheme(dynamicColor = false) {
@@ -59,6 +67,7 @@ class ClipLoopUiTest {
                     onDismissAbout = {},
                     onOpenLicenses = {},
                     onCloseLicenses = onCloseLicenses,
+                    onNavigateBack = onNavigateBack,
                 )
             }
         }
@@ -72,6 +81,7 @@ class ClipLoopUiTest {
             onOpenAbout = { aboutClicked = true },
         )
 
+        composeRule.onNodeWithTag("top_bar_back_button").assertDoesNotExist()
         composeRule.onNodeWithTag("pick_video_button").assertIsDisplayed()
         composeRule.onNodeWithTag("browse_files_button").assertIsDisplayed()
         composeRule.onNodeWithTag("home_licenses_button").performScrollTo().assertIsDisplayed()
@@ -178,5 +188,112 @@ class ClipLoopUiTest {
         composeRule.onNodeWithTag("format_WEBM").performScrollTo().performClick()
         assertEquals(OutputFormat.WEBM, selectedFormat)
         composeRule.onNodeWithTag("convert_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun editorScreen_displaysEstimatedSizeUpdatesAndBackButton() {
+        val metadata = sampleMetadata(id = 15)
+        val originalSettings =
+            ConversionSettings.defaultsFor(OutputFormat.GIF, metadata.durationMs, metadata.hasAudio)
+        val scaledSettings = originalSettings.copy(maxDimensionPx = 360)
+        val originalEstimate =
+            "~${formatBytes(OutputSizeEstimator.estimate(metadata, originalSettings).estimatedBytes)}"
+        val scaledEstimate =
+            "~${formatBytes(OutputSizeEstimator.estimate(metadata, scaledSettings).estimatedBytes)}"
+        assertNotEquals(originalEstimate, scaledEstimate)
+
+        var backClicks = 0
+        var activeState by
+            mutableStateOf(
+                MainUiState(
+                    stage = ScreenStage.EDITOR,
+                    metadata = metadata,
+                    settings = originalSettings,
+                )
+            )
+        setDynamicClipLoopContent(
+            stateProvider = { activeState },
+            onNavigateBack = { backClicks++ },
+        )
+
+        composeRule.onNodeWithTag("estimated_size_bar").assertIsDisplayed()
+        composeRule.onNodeWithText(originalEstimate).assertIsDisplayed()
+        composeRule.onNodeWithTag("top_bar_back_button").performClick()
+        assertEquals(1, backClicks)
+
+        composeRule.runOnIdle { activeState = activeState.copy(settings = scaledSettings) }
+        composeRule.onNodeWithText(scaledEstimate).assertIsDisplayed()
+    }
+
+    @Test
+    fun resultScreen_displaysBackButtonAndInvokesNavigateBack() {
+        val metadata = sampleMetadata(id = 16)
+        val settings =
+            ConversionSettings.defaultsFor(OutputFormat.GIF, metadata.durationMs, metadata.hasAudio)
+        var backClicks = 0
+        setClipLoopContent(
+            state =
+                MainUiState(
+                    stage = ScreenStage.RESULT,
+                    metadata = metadata,
+                    settings = settings,
+                    result =
+                        ConversionResult(
+                            file = File("/tmp/out.gif"),
+                            format = OutputFormat.GIF,
+                            width = 360,
+                            height = 202,
+                            frameCount = 48,
+                            durationMs = 4_000L,
+                            fileSizeBytes = 200_000L,
+                        ),
+                ),
+            onNavigateBack = { backClicks++ },
+        )
+
+        composeRule.onNodeWithTag("top_bar_back_button").performClick()
+        assertEquals(1, backClicks)
+    }
+
+    private fun sampleMetadata(id: Int) =
+        VideoMetadata(
+            uri = Uri.parse("content://media/video/$id"),
+            displayName = "demo_clip.mp4",
+            durationMs = 4_000L,
+            width = 1280,
+            height = 720,
+            rotationDegrees = 0,
+            frameRate = 30f,
+            hasAudio = true,
+            fileSizeBytes = 2_000_000L,
+        )
+
+    private fun setDynamicClipLoopContent(
+        stateProvider: () -> MainUiState,
+        onNavigateBack: () -> Unit,
+    ) {
+        composeRule.setContent {
+            ClipLoopTheme(dynamicColor = false) {
+                ClipLoopApp(
+                    state = stateProvider(),
+                    onPickFromPhotos = {},
+                    onBrowseFiles = {},
+                    onFormatChange = {},
+                    onSettingsChange = {},
+                    onStartConversion = {},
+                    onCancelConversion = {},
+                    onSaveToGallery = {},
+                    onShareResult = {},
+                    onOpenResult = {},
+                    onEditAgain = {},
+                    onClearVideo = {},
+                    onDismissError = {},
+                    onConsumeSnackbar = {},
+                    onOpenAbout = {},
+                    onDismissAbout = {},
+                    onNavigateBack = onNavigateBack,
+                )
+            }
+        }
     }
 }

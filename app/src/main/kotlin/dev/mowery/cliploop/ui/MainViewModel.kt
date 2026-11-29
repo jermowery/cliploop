@@ -209,13 +209,47 @@ class MainViewModel(
     }
 
     fun editAgain() {
+        saveJob?.cancel()
+        saveJob = null
         _uiState.update {
             it.copy(
                 stage = ScreenStage.EDITOR,
                 result = null,
                 savedUri = null,
+                isSaving = false,
                 errorMessage = null,
             )
+        }
+    }
+
+    /**
+     * Steps backwards through the creation flow and returns `true` when navigation was handled
+     * in-app instead of exiting.
+     */
+    fun navigateBack(): Boolean {
+        val current = _uiState.value
+        return when {
+            current.showLicensesPage -> {
+                closeLicensesPage()
+                true
+            }
+            current.showAboutDialog -> {
+                dismissAbout()
+                true
+            }
+            current.stage == ScreenStage.RESULT -> {
+                editAgain()
+                true
+            }
+            current.stage == ScreenStage.CONVERTING -> {
+                cancelConversion()
+                true
+            }
+            current.stage == ScreenStage.EDITOR || current.stage == ScreenStage.LOADING_VIDEO -> {
+                clearVideo()
+                true
+            }
+            else -> false
         }
     }
 

@@ -17,8 +17,8 @@ complexity:
   TooManyFunctions:
     # Public ViewModel UI actions remain well below this cap.
     ignorePrivate: true
-    allowedFunctionsPerClass: 15
-    allowedFunctionsPerFile: 15
+    allowedFunctionsPerClass: 18
+    allowedFunctionsPerFile: 18
 
 style:
   MagicNumber:

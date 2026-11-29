@@ -12,6 +12,7 @@ import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +34,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Check
@@ -86,6 +89,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import dev.mowery.cliploop.BuildConfig
+import dev.mowery.cliploop.conversion.util.OutputEstimate
+import dev.mowery.cliploop.conversion.util.OutputSizeEstimator
 import dev.mowery.cliploop.model.ConversionProgress
 import dev.mowery.cliploop.model.ConversionResult
 import dev.mowery.cliploop.model.ConversionSettings
@@ -121,6 +126,7 @@ fun ClipLoopApp(
     modifier: Modifier = Modifier,
     onOpenLicenses: () -> Unit = {},
     onCloseLicenses: () -> Unit = {},
+    onNavigateBack: () -> Unit = {},
 ) {
     if (state.showLicensesPage) {
         OpenSourceLicensesScreen(
@@ -131,6 +137,8 @@ fun ClipLoopApp(
         )
         return
     }
+
+    BackHandler(enabled = state.stage != ScreenStage.HOME) { onNavigateBack() }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val currentOnConsumeSnackbar by rememberUpdatedState(onConsumeSnackbar)
@@ -153,6 +161,27 @@ fun ClipLoopApp(
                         fontWeight = FontWeight.SemiBold,
                     )
                 },
+                navigationIcon = {
+                    if (state.stage != ScreenStage.HOME) {
+                        val backDescription =
+                            when (state.stage) {
+                                ScreenStage.RESULT -> "Back to edit settings"
+                                ScreenStage.CONVERTING -> "Cancel conversion and go back"
+                                ScreenStage.EDITOR -> "Back to home"
+                                ScreenStage.LOADING_VIDEO -> "Cancel loading and go back"
+                                ScreenStage.HOME -> ""
+                            }
+                        IconButton(
+                            onClick = onNavigateBack,
+                            modifier = Modifier.testTag("top_bar_back_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = backDescription,
+                            )
+                        }
+                    }
+                },
                 actions = {
                     IconButton(
                         onClick = onOpenAbout,
@@ -167,6 +196,16 @@ fun ClipLoopApp(
             )
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        bottomBar = {
+            if (
+                state.stage == ScreenStage.EDITOR &&
+                    state.metadata != null &&
+                    state.settings != null
+            ) {
+                val estimate = OutputSizeEstimator.estimate(state.metadata, state.settings)
+                EstimatedOutputBar(estimate = estimate)
+            }
+        },
     ) { innerPadding ->
         Box(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
@@ -244,6 +283,64 @@ fun ClipLoopApp(
             onOpenLicenses = onOpenLicenses,
             onDismiss = onDismissAbout,
         )
+    }
+}
+
+@Composable
+private fun EstimatedOutputBar(
+    estimate: OutputEstimate,
+    modifier: Modifier = Modifier,
+) {
+    val estimatedSizeText = "~${formatBytes(estimate.estimatedBytes)}"
+    val spokenEstimate =
+        "Estimated output size about ${formatBytes(estimate.estimatedBytes)}, " +
+            "${estimate.width} by ${estimate.height} pixels, ${estimate.frameCount} frames, " +
+            "approximate"
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        tonalElevation = 3.dp,
+        shadowElevation = 4.dp,
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                modifier =
+                    Modifier.widthIn(max = 640.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("estimated_size_bar")
+                        .semantics { contentDescription = spokenEstimate },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Estimated output",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text =
+                            "${estimate.width}×${estimate.height} · " +
+                                "${estimate.frameCount} frames · Approx.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = estimatedSizeText,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("estimated_size_value"),
+                )
+            }
+        }
     }
 }
 
