@@ -4,6 +4,20 @@
 
 Licensed under **GNU GPL v3.0 or later (`GPL-3.0-or-later`)**.
 
+## Screenshots
+
+### Light Mode
+
+| Home | Editor | Result |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/home-light.png" alt="ClipLoop Home screen in Light Mode" width="240" /> | <img src="docs/screenshots/editor-light.png" alt="ClipLoop Editor screen in Light Mode" width="240" /> | <img src="docs/screenshots/result-light.png" alt="ClipLoop Result screen in Light Mode" width="240" /> |
+
+### Dark Mode
+
+| Home | Editor | Result |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/home-dark.png" alt="ClipLoop Home screen in Dark Mode" width="240" /> | <img src="docs/screenshots/editor-dark.png" alt="ClipLoop Editor screen in Dark Mode" width="240" /> | <img src="docs/screenshots/result-dark.png" alt="ClipLoop Result screen in Dark Mode" width="240" /> |
+
 ## Features
 
 - **Three Output Formats (Pure Kotlin + Android Media APIs — Zero Native `.so` Blobs):**
