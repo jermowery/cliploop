@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.core.graphics.createBitmap
+import dev.mowery.cliploop.R
 import dev.mowery.cliploop.conversion.gif.GifEncoder
 import dev.mowery.cliploop.conversion.gif.GifFrameScratch
 import dev.mowery.cliploop.conversion.util.GeometryUtils
@@ -249,7 +250,12 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
                     ConversionProgress(
                         currentFrame = nextWriteIndex,
                         totalFrames = total,
-                        statusText = "Encoding GIF frame $nextWriteIndex of $total",
+                        statusText =
+                            appContext.getString(
+                                R.string.progress_encoding_gif_frame,
+                                nextWriteIndex,
+                                total,
+                            ),
                     )
                 )
             }
@@ -284,7 +290,7 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
                 ConversionProgress(
                     currentFrame = timestampsUs.size,
                     totalFrames = timestampsUs.size,
-                    statusText = "Muxing Animated WebP...",
+                    statusText = appContext.getString(R.string.progress_muxing_webp),
                 )
             )
             BufferedOutputStream(FileOutputStream(outputFile), 64 * 1024).use { out ->
@@ -374,7 +380,12 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
                     ConversionProgress(
                         currentFrame = done,
                         totalFrames = config.total,
-                        statusText = "Encoding WebP frame $done of ${config.total}",
+                        statusText =
+                            appContext.getString(
+                                R.string.progress_encoding_webp_frame,
+                                done,
+                                config.total,
+                            ),
                     )
                 )
             }

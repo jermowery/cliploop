@@ -15,6 +15,7 @@ import dev.mowery.cliploop.conversion.android.VideoMetadataSource
 import dev.mowery.cliploop.model.ConversionProgress
 import dev.mowery.cliploop.model.ConversionSettings
 import dev.mowery.cliploop.model.OutputFormat
+import dev.mowery.cliploop.model.VideoMetadata
 import dev.mowery.cliploop.storage.GallerySaver
 import dev.mowery.cliploop.storage.MediaStoreSaver
 import java.io.IOException
@@ -65,7 +66,8 @@ class MainViewModel(
                     _uiState.update {
                         it.copy(
                             stage = ScreenStage.HOME,
-                            errorMessage = msg ?: "Unable to read the selected video.",
+                            errorMessage =
+                                UiText.fromMessageOrResource(msg, R.string.error_read_video),
                             pendingConfirmation = null,
                         )
                     }
@@ -129,7 +131,7 @@ class MainViewModel(
             _uiState.update {
                 it.copy(
                     stage = ScreenStage.CONVERTING,
-                    progress = ConversionProgress(0, 1, "Preparing frames..."),
+                    progress = ConversionProgress(0, 1, ""),
                     result = null,
                     savedUri = null,
                     errorMessage = null,
@@ -137,46 +139,55 @@ class MainViewModel(
                 )
             }
             try {
-                runCatchingStageError(
-                    onFailure = { msg ->
-                        _uiState.update {
-                            it.copy(
-                                stage = ScreenStage.EDITOR,
-                                progress = null,
-                                errorMessage = msg ?: "Conversion failed.",
-                                pendingConfirmation = null,
-                            )
-                        }
-                    }
-                ) {
-                    val result =
-                        videoConverter.convert(meta, settings) { progress ->
-                            _uiState.update { state ->
-                                if (state.stage == ScreenStage.CONVERTING) {
-                                    state.copy(progress = progress)
-                                } else {
-                                    state
-                                }
-                            }
-                        }
-                    _uiState.update {
-                        it.copy(
-                            stage = ScreenStage.RESULT,
-                            result = result,
-                            progress = null,
-                            pendingConfirmation = null,
-                        )
-                    }
-                }
+                executeConversion(meta, settings)
             } catch (_: CancellationException) {
                 _uiState.update {
                     it.copy(
                         stage = ScreenStage.EDITOR,
                         progress = null,
                         pendingConfirmation = null,
-                        snackbarMessage = "Conversion cancelled.",
+                        snackbarMessage =
+                            UiText.StringResource(R.string.snackbar_conversion_cancelled),
                     )
                 }
+            }
+        }
+    }
+
+    private suspend fun executeConversion(
+        meta: VideoMetadata,
+        settings: ConversionSettings,
+    ) {
+        runCatchingStageError(
+            onFailure = { msg ->
+                _uiState.update {
+                    it.copy(
+                        stage = ScreenStage.EDITOR,
+                        progress = null,
+                        errorMessage =
+                            UiText.fromMessageOrResource(msg, R.string.error_conversion_failed),
+                        pendingConfirmation = null,
+                    )
+                }
+            }
+        ) {
+            val result =
+                videoConverter.convert(meta, settings) { progress ->
+                    _uiState.update { state ->
+                        if (state.stage == ScreenStage.CONVERTING) {
+                            state.copy(progress = progress)
+                        } else {
+                            state
+                        }
+                    }
+                }
+            _uiState.update {
+                it.copy(
+                    stage = ScreenStage.RESULT,
+                    result = result,
+                    progress = null,
+                    pendingConfirmation = null,
+                )
             }
         }
     }
@@ -198,7 +209,11 @@ class MainViewModel(
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            errorMessage = msg ?: "Could not save file to gallery.",
+                            errorMessage =
+                                UiText.fromMessageOrResource(
+                                    msg,
+                                    R.string.error_save_to_gallery,
+                                ),
                         )
                     }
                 }
@@ -209,7 +224,11 @@ class MainViewModel(
                         isSaving = false,
                         savedUri = savedUri,
                         pendingConfirmation = null,
-                        snackbarMessage = "Saved to gallery (${result.format.displayName}).",
+                        snackbarMessage =
+                            UiText.FormattedStringResource(
+                                R.string.snackbar_saved_to_gallery,
+                                result.format.displayName,
+                            ),
                     )
                 }
             }
@@ -375,18 +394,10 @@ class MainViewModel(
         viewModelScope.launch {
             val gpl =
                 current.gplLicenseText
-                    ?: loadLicenseOrDefault(
-                        loader = gplLicenseLoader,
-                        fallback =
-                            "GNU General Public License v3.0 (see LICENSE in source repository).",
-                    )
+                    ?: loadLicenseOrDefault(loader = gplLicenseLoader, fallback = "")
             val apache =
                 current.apacheLicenseText
-                    ?: loadLicenseOrDefault(
-                        loader = apacheLicenseLoader,
-                        fallback =
-                            "Apache License, Version 2.0 (see https://www.apache.org/licenses/LICENSE-2.0.txt).",
-                    )
+                    ?: loadLicenseOrDefault(loader = apacheLicenseLoader, fallback = "")
             _uiState.update { it.copy(gplLicenseText = gpl, apacheLicenseText = apache) }
         }
     }

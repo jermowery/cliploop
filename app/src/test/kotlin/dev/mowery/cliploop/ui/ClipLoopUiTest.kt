@@ -2,6 +2,7 @@
 
 package dev.mowery.cliploop.ui
 
+import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
+import dev.mowery.cliploop.R
 import dev.mowery.cliploop.conversion.util.OutputSizeEstimator
 import dev.mowery.cliploop.model.ConversionResult
 import dev.mowery.cliploop.model.ConversionSettings
@@ -196,14 +199,15 @@ class ClipLoopUiTest {
 
     @Test
     fun editorScreen_displaysEstimatedSizeUpdatesAndBackButton() {
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
         val metadata = sampleMetadata(id = 15)
         val originalSettings =
             ConversionSettings.defaultsFor(OutputFormat.GIF, metadata.durationMs, metadata.hasAudio)
         val scaledSettings = originalSettings.copy(maxDimensionPx = 360)
         val originalEstimate =
-            "~${formatBytes(OutputSizeEstimator.estimate(metadata, originalSettings).estimatedBytes)}"
+            "~${formatBytes(resources, OutputSizeEstimator.estimate(metadata, originalSettings).estimatedBytes)}"
         val scaledEstimate =
-            "~${formatBytes(OutputSizeEstimator.estimate(metadata, scaledSettings).estimatedBytes)}"
+            "~${formatBytes(resources, OutputSizeEstimator.estimate(metadata, scaledSettings).estimatedBytes)}"
         assertNotEquals(originalEstimate, scaledEstimate)
 
         var backClicks = 0
@@ -304,6 +308,28 @@ class ClipLoopUiTest {
         }
         composeRule.onNodeWithText("Leave editor?").assertIsDisplayed()
         composeRule.onNodeWithText("Keep Editing").assertIsDisplayed()
+    }
+
+    @Test
+    fun localizedFormattingHelpers_resolvePluralsAndUiTextResources() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val resources = context.resources
+
+        assertEquals("3.5 seconds", formatSpokenDuration(resources, 3_500L))
+        assertEquals("1 minute 2.0 seconds", formatSpokenDuration(resources, 62_000L))
+        assertEquals("2 minutes 0.5 seconds", formatSpokenDuration(resources, 120_500L))
+        assertEquals("1.50 MB", formatBytes(resources, (1.5 * 1024 * 1024).toLong()))
+
+        assertEquals(
+            "Conversion cancelled.",
+            UiText.StringResource(R.string.snackbar_conversion_cancelled).asString(context),
+        )
+        assertEquals(
+            "Saved to gallery (WebP).",
+            UiText.FormattedStringResource(R.string.snackbar_saved_to_gallery, "WebP")
+                .asString(context),
+        )
+        assertEquals("Custom error", UiText.DynamicString("Custom error").asString(context))
     }
 
     private fun sampleMetadata(id: Int) =

@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.res.Resources
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
@@ -77,7 +78,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -90,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import dev.mowery.cliploop.BuildConfig
+import dev.mowery.cliploop.R
 import dev.mowery.cliploop.conversion.util.OutputEstimate
 import dev.mowery.cliploop.conversion.util.OutputSizeEstimator
 import dev.mowery.cliploop.model.ConversionProgress
@@ -97,7 +102,6 @@ import dev.mowery.cliploop.model.ConversionResult
 import dev.mowery.cliploop.model.ConversionSettings
 import dev.mowery.cliploop.model.OutputFormat
 import java.io.File
-import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -143,13 +147,14 @@ fun ClipLoopApp(
 
     BackHandler(enabled = state.stage != ScreenStage.HOME) { onNavigateBack() }
 
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val currentOnConsumeSnackbar by rememberUpdatedState(onConsumeSnackbar)
 
-    LaunchedEffect(state.snackbarMessage) {
+    LaunchedEffect(state.snackbarMessage, context) {
         val msg = state.snackbarMessage
         if (msg != null) {
-            snackbarHostState.showSnackbar(msg)
+            snackbarHostState.showSnackbar(msg.asString(context))
             currentOnConsumeSnackbar()
         }
     }
@@ -160,7 +165,7 @@ fun ClipLoopApp(
             CenterAlignedTopAppBar(
                 title = {
                     Text(
-                        text = "ClipLoop",
+                        text = stringResource(R.string.app_name),
                         fontWeight = FontWeight.SemiBold,
                     )
                 },
@@ -168,10 +173,13 @@ fun ClipLoopApp(
                     if (state.stage != ScreenStage.HOME) {
                         val backDescription =
                             when (state.stage) {
-                                ScreenStage.RESULT -> "Back to edit settings"
-                                ScreenStage.CONVERTING -> "Cancel conversion and go back"
-                                ScreenStage.EDITOR -> "Back to home"
-                                ScreenStage.LOADING_VIDEO -> "Cancel loading and go back"
+                                ScreenStage.RESULT ->
+                                    stringResource(R.string.cd_back_to_edit_settings)
+                                ScreenStage.CONVERTING ->
+                                    stringResource(R.string.cd_cancel_conversion_and_back)
+                                ScreenStage.EDITOR -> stringResource(R.string.cd_back_to_home)
+                                ScreenStage.LOADING_VIDEO ->
+                                    stringResource(R.string.cd_cancel_loading_and_back)
                                 ScreenStage.HOME -> ""
                             }
                         IconButton(
@@ -192,7 +200,7 @@ fun ClipLoopApp(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Info,
-                            contentDescription = "About and License",
+                            contentDescription = stringResource(R.string.cd_about_and_license),
                         )
                     }
                 },
@@ -255,7 +263,13 @@ fun ClipLoopApp(
 
                     ScreenStage.CONVERTING ->
                         ConvertingSection(
-                            progress = state.progress ?: ConversionProgress(0, 1, "Converting..."),
+                            progress =
+                                state.progress
+                                    ?: ConversionProgress(
+                                        0,
+                                        1,
+                                        stringResource(R.string.progress_converting),
+                                    ),
                             format = state.settings?.format ?: OutputFormat.GIF,
                             onCancel = onCancelConversion,
                         )
@@ -303,11 +317,19 @@ private fun EstimatedOutputBar(
     estimate: OutputEstimate,
     modifier: Modifier = Modifier,
 ) {
-    val estimatedSizeText = "~${formatBytes(estimate.estimatedBytes)}"
+    val resources = LocalResources.current
+    val formattedSize = formatBytes(resources, estimate.estimatedBytes)
+    val estimatedSizeText = stringResource(R.string.estimated_size_value, formattedSize)
+    val framesLabel =
+        pluralStringResource(R.plurals.frame_count, estimate.frameCount, estimate.frameCount)
     val spokenEstimate =
-        "Estimated output size about ${formatBytes(estimate.estimatedBytes)}, " +
-            "${estimate.width} by ${estimate.height} pixels, ${estimate.frameCount} frames, " +
-            "approximate"
+        stringResource(
+            R.string.cd_estimated_output,
+            formattedSize,
+            estimate.width,
+            estimate.height,
+            framesLabel,
+        )
     Surface(
         modifier = modifier.fillMaxWidth(),
         tonalElevation = 3.dp,
@@ -332,14 +354,18 @@ private fun EstimatedOutputBar(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "Estimated output",
+                        text = stringResource(R.string.estimated_output_label),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
                         text =
-                            "${estimate.width}×${estimate.height} · " +
-                                "${estimate.frameCount} frames · Approx.",
+                            stringResource(
+                                R.string.estimated_output_details,
+                                estimate.width,
+                                estimate.height,
+                                framesLabel,
+                            ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -358,9 +384,11 @@ private fun EstimatedOutputBar(
 
 @Composable
 private fun ErrorBanner(
-    message: String,
+    message: UiText,
     onDismiss: () -> Unit,
 ) {
+    val resolvedMessage = message.asString()
+    val spokenError = stringResource(R.string.cd_error_prefix, resolvedMessage)
     Card(
         colors =
             CardDefaults.cardColors(
@@ -375,16 +403,19 @@ private fun ErrorBanner(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = message,
+                text = resolvedMessage,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier =
                     Modifier.weight(1f).semantics {
                         liveRegion = LiveRegionMode.Assertive
-                        contentDescription = "Error: $message"
+                        contentDescription = spokenError
                     },
             )
             IconButton(onClick = onDismiss) {
-                Icon(imageVector = Icons.Default.Close, contentDescription = "Dismiss error")
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(R.string.cd_dismiss_error),
+                )
             }
         }
     }
@@ -429,15 +460,14 @@ private fun HomeSection(
                 }
 
                 Text(
-                    text = "Convert Videos Offline",
+                    text = stringResource(R.string.home_headline),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.semantics { heading() },
                 )
 
                 Text(
-                    text =
-                        "Turn any video clip into an Animated GIF, Animated WebP, or WebM right on your device — no ads, no tracking, and zero internet access.",
+                    text = stringResource(R.string.home_description),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -451,7 +481,7 @@ private fun HomeSection(
                 ) {
                     Icon(imageVector = Icons.Default.VideoLibrary, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Pick from Photos & Videos")
+                    Text(stringResource(R.string.action_pick_from_photos))
                 }
 
                 OutlinedButton(
@@ -463,7 +493,7 @@ private fun HomeSection(
                 ) {
                     Icon(imageVector = Icons.Default.FolderOpen, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Browse Files")
+                    Text(stringResource(R.string.action_browse_files))
                 }
             }
         }
@@ -483,8 +513,7 @@ private fun HomeSection(
             ) {
                 Icon(imageVector = Icons.Default.Share, contentDescription = null)
                 Text(
-                    text =
-                        "Share Menu ready: tap Share on any video in Gallery, Photos, or Files and choose ClipLoop.",
+                    text = stringResource(R.string.home_share_tip),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -498,7 +527,7 @@ private fun HomeSection(
                 onClick = onOpenLicenses,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("home_licenses_button"),
             ) {
-                Text("Open Source Licenses (GPLv3)")
+                Text(stringResource(R.string.home_open_source_licenses))
             }
         }
     }
@@ -506,6 +535,7 @@ private fun HomeSection(
 
 @Composable
 private fun LoadingSection() {
+    val inspectingCd = stringResource(R.string.cd_inspecting_video)
     Card(modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(32.dp),
@@ -513,13 +543,10 @@ private fun LoadingSection() {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             CircularProgressIndicator(
-                modifier =
-                    Modifier.semantics {
-                        contentDescription = "Inspecting selected video"
-                    }
+                modifier = Modifier.semantics { contentDescription = inspectingCd }
             )
             Text(
-                text = "Inspecting video...",
+                text = stringResource(R.string.loading_inspecting_video),
                 style = MaterialTheme.typography.titleMedium,
             )
         }
@@ -548,7 +575,7 @@ private fun ConvertingSection(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "Converting to ${format.displayName}",
+                text = stringResource(R.string.converting_to_format, format.displayName),
                 style = MaterialTheme.typography.titleLarge,
                 modifier =
                     Modifier.semantics {
@@ -557,16 +584,22 @@ private fun ConvertingSection(
                     },
             )
             val pct = (progress.fraction * 100).roundToInt()
+            val progressCd = stringResource(R.string.cd_conversion_progress)
+            val progressState = stringResource(R.string.cd_percent_value, pct)
             LinearProgressIndicator(
                 progress = { progress.fraction },
                 modifier =
                     Modifier.fillMaxWidth().semantics {
-                        contentDescription = "Conversion progress"
-                        stateDescription = "$pct percent"
+                        contentDescription = progressCd
+                        stateDescription = progressState
                     },
             )
+            val statusText =
+                progress.statusText.ifBlank {
+                    stringResource(R.string.progress_preparing_frames)
+                }
             Text(
-                text = "$pct% · ${progress.statusText}",
+                text = stringResource(R.string.converting_progress_status, pct, statusText),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -574,7 +607,7 @@ private fun ConvertingSection(
                 onClick = onCancel,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("cancel_button"),
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     }
@@ -592,6 +625,7 @@ private fun ResultSection(
     onEditAgain: () -> Unit,
     onPickAnother: () -> Unit,
 ) {
+    val resources = LocalResources.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors =
@@ -602,7 +636,7 @@ private fun ResultSection(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "${result.format.displayName} Ready",
+                text = stringResource(R.string.result_ready_title, result.format.displayName),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 modifier =
@@ -632,18 +666,32 @@ private fun ResultSection(
                         contentDescription = null,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Preview WebM in Video Player")
+                    Text(stringResource(R.string.action_preview_webm))
                 }
             }
 
+            val framesLabel =
+                pluralStringResource(R.plurals.frame_count, result.frameCount, result.frameCount)
+            val sizeText = formatBytes(resources, result.fileSizeBytes)
             val spokenStats =
-                "${result.width} by ${result.height} pixels, ${result.frameCount} frames, " +
-                    "duration ${formatSpokenDuration(result.durationMs)}, " +
-                    "file size ${formatBytes(result.fileSizeBytes)}"
+                stringResource(
+                    R.string.cd_result_stats,
+                    result.width,
+                    result.height,
+                    framesLabel,
+                    formatSpokenDuration(resources, result.durationMs),
+                    sizeText,
+                )
             Text(
                 text =
-                    "${result.width}×${result.height} · ${result.frameCount} frames · " +
-                        "${formatDuration(result.durationMs)} · ${formatBytes(result.fileSizeBytes)}",
+                    stringResource(
+                        R.string.result_stats_summary,
+                        result.width,
+                        result.height,
+                        framesLabel,
+                        formatDuration(resources, result.durationMs),
+                        sizeText,
+                    ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.semantics { contentDescription = spokenStats },
@@ -673,11 +721,13 @@ private fun ResultSection(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text =
-                            when {
-                                isSaving -> "Saving..."
-                                isSaved -> "Saved"
-                                else -> "Save"
-                            },
+                            stringResource(
+                                when {
+                                    isSaving -> R.string.action_saving
+                                    isSaved -> R.string.action_saved
+                                    else -> R.string.action_save
+                                }
+                            ),
                         maxLines = 2,
                     )
                 }
@@ -688,7 +738,7 @@ private fun ResultSection(
                 ) {
                     Icon(imageVector = Icons.Default.Share, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share", maxLines = 2)
+                    Text(stringResource(R.string.action_share), maxLines = 2)
                 }
             }
 
@@ -701,13 +751,13 @@ private fun ResultSection(
                     onClick = onEditAgain,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text("Edit Settings", maxLines = 2)
+                    Text(stringResource(R.string.action_edit_settings), maxLines = 2)
                 }
                 OutlinedButton(
                     onClick = onPickAnother,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text("New Video", maxLines = 2)
+                    Text(stringResource(R.string.action_new_video), maxLines = 2)
                 }
             }
         }
@@ -755,7 +805,7 @@ private fun AnimatedImagePreview(
         return
     }
 
-    val spokenDescription = "Preview of converted ${format.displayName}"
+    val spokenDescription = stringResource(R.string.cd_preview_converted, format.displayName)
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -795,7 +845,13 @@ private fun AboutLicenseDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text("ClipLoop ${BuildConfig.VERSION_NAME}")
+            Text(
+                stringResource(
+                    R.string.app_name_version,
+                    stringResource(R.string.app_name),
+                    BuildConfig.VERSION_NAME,
+                )
+            )
         },
         text = {
             Column(
@@ -803,29 +859,26 @@ private fun AboutLicenseDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text =
-                        "100% offline video converter for Animated GIF, Animated WebP, and WebM. " +
-                            "Zero ads, zero analytics, zero telemetry, and zero network permissions.",
+                    text = stringResource(R.string.about_description),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 HorizontalDivider()
                 Text(
-                    text = "License: GNU GPL v3.0 or later (GPL-3.0-or-later)",
+                    text = stringResource(R.string.about_license_heading),
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
-                    text =
-                        "Includes Kotlin, Coroutines, Serialization, AndroidX, and Jetpack Compose (Apache License 2.0).",
+                    text = stringResource(R.string.about_third_party_summary),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { openExternalUrl(context, GITHUB_REPO_URL) }) {
-                        Text("Source Code")
+                        Text(stringResource(R.string.action_source_code))
                     }
                     TextButton(onClick = { openExternalUrl(context, PRIVACY_POLICY_URL) }) {
-                        Text("Privacy Policy")
+                        Text(stringResource(R.string.action_privacy_policy))
                     }
                 }
 
@@ -836,19 +889,34 @@ private fun AboutLicenseDialog(
                             .heightIn(min = 48.dp)
                             .testTag("open_licenses_button"),
                 ) {
-                    Text("Open Source Licenses")
+                    Text(stringResource(R.string.action_open_source_licenses))
                 }
 
                 TextButton(
                     onClick = { showFullGpl = !showFullGpl },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text(if (showFullGpl) "Hide Full GPLv3 Text" else "View Full GPLv3 Text")
+                    Text(
+                        stringResource(
+                            if (showFullGpl) {
+                                R.string.action_hide_full_gpl
+                            } else {
+                                R.string.action_view_full_gpl
+                            }
+                        )
+                    )
                 }
 
                 if (showFullGpl) {
                     Text(
-                        text = gplLicenseText ?: "Loading GNU General Public License v3.0...",
+                        text =
+                            when {
+                                gplLicenseText == null ->
+                                    stringResource(R.string.loading_gpl_license)
+                                gplLicenseText.isBlank() ->
+                                    stringResource(R.string.license_gpl_fallback)
+                                else -> gplLicenseText
+                            },
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                     )
@@ -857,7 +925,7 @@ private fun AboutLicenseDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close")
+                Text(stringResource(R.string.action_close))
             }
         },
     )
@@ -874,38 +942,42 @@ private fun DiscardProgressDialog(
         when (confirmation) {
             DiscardConfirmation.CANCEL_CONVERSION ->
                 DiscardDialogCopy(
-                    title = "Cancel conversion?",
+                    title = stringResource(R.string.discard_cancel_conversion_title),
                     body =
-                        "Your ${format.displayName} conversion is still in progress. " +
-                            "Stopping now will discard the unfinished output.",
-                    confirmLabel = "Stop Conversion",
-                    dismissLabel = "Keep Converting",
+                        stringResource(
+                            R.string.discard_cancel_conversion_body,
+                            format.displayName,
+                        ),
+                    confirmLabel = stringResource(R.string.discard_cancel_conversion_confirm),
+                    dismissLabel = stringResource(R.string.discard_cancel_conversion_dismiss),
                 )
             DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_EDITOR ->
                 DiscardDialogCopy(
-                    title = "Discard unsaved ${format.displayName}?",
+                    title =
+                        stringResource(R.string.discard_unsaved_result_title, format.displayName),
                     body =
-                        "You haven't saved this ${format.displayName} to your gallery yet. " +
-                            "Going back to edit settings will discard it.",
-                    confirmLabel = "Discard",
-                    dismissLabel = "Stay",
+                        stringResource(
+                            R.string.discard_unsaved_to_editor_body,
+                            format.displayName,
+                        ),
+                    confirmLabel = stringResource(R.string.action_discard),
+                    dismissLabel = stringResource(R.string.action_stay),
                 )
             DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_HOME ->
                 DiscardDialogCopy(
-                    title = "Discard unsaved ${format.displayName}?",
+                    title =
+                        stringResource(R.string.discard_unsaved_result_title, format.displayName),
                     body =
-                        "You haven't saved this ${format.displayName} to your gallery yet. " +
-                            "Choosing a new video will discard it.",
-                    confirmLabel = "Discard",
-                    dismissLabel = "Stay",
+                        stringResource(R.string.discard_unsaved_to_home_body, format.displayName),
+                    confirmLabel = stringResource(R.string.action_discard),
+                    dismissLabel = stringResource(R.string.action_stay),
                 )
             DiscardConfirmation.LEAVE_EDITOR ->
                 DiscardDialogCopy(
-                    title = "Leave editor?",
-                    body =
-                        "Your selected video and trim or encoding changes will be lost if you go back.",
-                    confirmLabel = "Leave",
-                    dismissLabel = "Keep Editing",
+                    title = stringResource(R.string.discard_leave_editor_title),
+                    body = stringResource(R.string.discard_leave_editor_body),
+                    confirmLabel = stringResource(R.string.action_leave),
+                    dismissLabel = stringResource(R.string.action_keep_editing),
                 )
         }
 
@@ -941,33 +1013,53 @@ private data class DiscardDialogCopy(
     val dismissLabel: String,
 )
 
-internal fun formatDuration(ms: Long): String {
+internal fun formatDuration(
+    resources: Resources,
+    ms: Long,
+): String {
     val totalTenths = (ms.coerceAtLeast(0L) / 100L)
     val tenths = totalTenths % 10L
     val totalSeconds = totalTenths / 10L
     val seconds = totalSeconds % 60L
     val minutes = totalSeconds / 60L
-    return String.format(Locale.US, "%d:%02d.%d", minutes, seconds, tenths)
+    return resources.getString(R.string.duration_short, minutes, seconds, tenths)
 }
 
-internal fun formatSpokenDuration(ms: Long): String {
+internal fun formatSpokenDuration(
+    resources: Resources,
+    ms: Long,
+): String {
     val totalTenths = (ms.coerceAtLeast(0L) / 100L)
     val tenths = totalTenths % 10L
     val totalSeconds = totalTenths / 10L
     val seconds = totalSeconds % 60L
     val minutes = totalSeconds / 60L
+    val secondsText = resources.getString(R.string.duration_spoken_seconds, seconds, tenths)
     return if (minutes > 0L) {
-        String.format(Locale.US, "%d minutes %d.%d seconds", minutes, seconds, tenths)
+        val minutesText =
+            resources.getQuantityString(
+                R.plurals.duration_spoken_minutes,
+                minutes.toInt(),
+                minutes.toInt(),
+            )
+        resources.getString(
+            R.string.duration_spoken_minutes_and_seconds,
+            minutesText,
+            secondsText,
+        )
     } else {
-        String.format(Locale.US, "%d.%d seconds", seconds, tenths)
+        secondsText
     }
 }
 
-internal fun formatBytes(bytes: Long): String {
+internal fun formatBytes(
+    resources: Resources,
+    bytes: Long,
+): String {
     return when {
-        bytes < 1024L -> "$bytes B"
-        bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
-        else -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
+        bytes < 1024L -> resources.getString(R.string.size_bytes, bytes)
+        bytes < 1024L * 1024L -> resources.getString(R.string.size_kilobytes, bytes / 1024.0)
+        else -> resources.getString(R.string.size_megabytes, bytes / (1024.0 * 1024.0))
     }
 }
 

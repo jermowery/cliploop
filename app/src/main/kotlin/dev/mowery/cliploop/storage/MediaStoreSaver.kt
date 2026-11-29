@@ -7,6 +7,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import dev.mowery.cliploop.R
 import dev.mowery.cliploop.model.ConversionResult
 import dev.mowery.cliploop.model.OutputFormat
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +55,9 @@ class MediaStoreSaver(context: Context) : GallerySaver {
 
             val insertedUri =
                 resolver.insert(collection, values)
-                    ?: throw IllegalStateException("MediaStore failed to allocate output entry")
+                    ?: throw IllegalStateException(
+                        appContext.getString(R.string.error_mediastore_allocate)
+                    )
 
             var published = false
             try {
@@ -62,7 +65,10 @@ class MediaStoreSaver(context: Context) : GallerySaver {
                     result.file.inputStream().use { input ->
                         input.copyTo(out, bufferSize = 64 * 1024)
                     }
-                } ?: throw IllegalStateException("Failed to open MediaStore output stream")
+                }
+                    ?: throw IllegalStateException(
+                        appContext.getString(R.string.error_mediastore_stream)
+                    )
 
                 currentCoroutineContext().ensureActive()
 

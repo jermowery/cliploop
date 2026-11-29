@@ -3,18 +3,9 @@
 package dev.mowery.cliploop.model
 
 /** Supported open-source license texts bundled in ClipLoop. */
-enum class LicenseType(
-    val displayName: String,
-    val spdxId: String,
-) {
-    GPL_3_0(
-        displayName = "GNU General Public License v3.0",
-        spdxId = "GPL-3.0-or-later",
-    ),
-    APACHE_2_0(
-        displayName = "Apache License, Version 2.0",
-        spdxId = "Apache-2.0",
-    ),
+enum class LicenseType(val spdxId: String) {
+    GPL_3_0(spdxId = "GPL-3.0-or-later"),
+    APACHE_2_0(spdxId = "Apache-2.0"),
 }
 
 /** Attribution metadata for an open-source library shipped in release builds. */

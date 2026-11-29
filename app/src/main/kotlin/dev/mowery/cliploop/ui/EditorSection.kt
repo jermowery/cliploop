@@ -43,7 +43,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +56,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.mowery.cliploop.R
 import dev.mowery.cliploop.conversion.util.GeometryUtils
 import dev.mowery.cliploop.model.ConversionSettings
 import dev.mowery.cliploop.model.OutputFormat
@@ -113,7 +117,7 @@ internal fun EditorSection(
             onClick = onStartConversion,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("convert_button"),
         ) {
-            Text("Convert to ${settings.format.displayName}")
+            Text(stringResource(R.string.action_convert_to_format, settings.format.displayName))
         }
     }
 }
@@ -126,6 +130,7 @@ private fun SourceVideoCard(
     onChangeVideo: () -> Unit,
     onBrowseFiles: () -> Unit,
 ) {
+    val resources = LocalResources.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors =
@@ -146,14 +151,15 @@ private fun SourceVideoCard(
                 if (thumbnail != null) {
                     Image(
                         bitmap = thumbnail.asImageBitmap(),
-                        contentDescription = "Preview thumbnail of ${metadata.displayName}",
+                        contentDescription =
+                            stringResource(R.string.cd_preview_thumbnail, metadata.displayName),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Default.Movie,
-                        contentDescription = "Video file icon",
+                        contentDescription = stringResource(R.string.cd_video_file_icon),
                     )
                 }
             }
@@ -168,37 +174,63 @@ private fun SourceVideoCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val durationShort = formatDuration(resources, metadata.durationMs)
+                val spokenDuration = formatSpokenDuration(resources, metadata.durationMs)
+                val sizeText = metadata.fileSizeBytes?.let { formatBytes(resources, it) }
                 val spokenMeta =
-                    "${metadata.orientedWidth} by ${metadata.orientedHeight} pixels, " +
-                        "duration ${formatSpokenDuration(metadata.durationMs)}" +
-                        (metadata.fileSizeBytes?.let { ", size ${formatBytes(it)}" } ?: "")
+                    if (sizeText != null) {
+                        stringResource(
+                            R.string.cd_video_metadata_with_size,
+                            metadata.orientedWidth,
+                            metadata.orientedHeight,
+                            spokenDuration,
+                            sizeText,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.cd_video_metadata,
+                            metadata.orientedWidth,
+                            metadata.orientedHeight,
+                            spokenDuration,
+                        )
+                    }
+                val metaText =
+                    if (sizeText != null) {
+                        stringResource(
+                            R.string.video_metadata_with_size,
+                            metadata.orientedWidth,
+                            metadata.orientedHeight,
+                            durationShort,
+                            sizeText,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.video_metadata,
+                            metadata.orientedWidth,
+                            metadata.orientedHeight,
+                            durationShort,
+                        )
+                    }
                 Text(
-                    text =
-                        "${metadata.orientedWidth}×${metadata.orientedHeight} · " +
-                            formatDuration(metadata.durationMs) +
-                            (metadata.fileSizeBytes?.let { " · ${formatBytes(it)}" } ?: ""),
+                    text = metaText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.semantics { contentDescription = spokenMeta },
                 )
+                val changePhotosCd = stringResource(R.string.cd_change_video_photos)
+                val changeFilesCd = stringResource(R.string.cd_change_video_files)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(
                         onClick = onChangeVideo,
-                        modifier =
-                            Modifier.semantics {
-                                contentDescription = "Change video from Photos"
-                            },
+                        modifier = Modifier.semantics { contentDescription = changePhotosCd },
                     ) {
-                        Text("Photos")
+                        Text(stringResource(R.string.action_photos))
                     }
                     TextButton(
                         onClick = onBrowseFiles,
-                        modifier =
-                            Modifier.semantics {
-                                contentDescription = "Change video from Files"
-                            },
+                        modifier = Modifier.semantics { contentDescription = changeFilesCd },
                     ) {
-                        Text("Files")
+                        Text(stringResource(R.string.action_files))
                     }
                 }
             }
@@ -214,13 +246,14 @@ private fun FormatSelectorSection(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Output Format",
+            text = stringResource(R.string.section_output_format),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.semantics { heading() },
         )
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             OutputFormat.entries.forEachIndexed { index, format ->
+                val formatCd = stringResource(R.string.cd_output_format, format.displayName)
                 SegmentedButton(
                     selected = selectedFormat == format,
                     onClick = { onFormatChange(format) },
@@ -231,7 +264,7 @@ private fun FormatSelectorSection(
                         ),
                     modifier =
                         Modifier.testTag("format_${format.name}").semantics {
-                            contentDescription = "Output format ${format.displayName}"
+                            contentDescription = formatCd
                         },
                 ) {
                     Text(format.displayName)
@@ -248,6 +281,7 @@ private fun TrimClipCard(
     settings: ConversionSettings,
     onSettingsChange: (ConversionSettings) -> Unit,
 ) {
+    val resources = LocalResources.current
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -255,30 +289,36 @@ private fun TrimClipCard(
         ) {
             val totalDuration = durationMs.toFloat().coerceAtLeast(100f)
             val clipDurationMs = (settings.endMs - settings.startMs).coerceAtLeast(0L)
+            val spokenTrimState =
+                stringResource(
+                    R.string.cd_trim_range_state,
+                    formatSpokenDuration(resources, settings.startMs),
+                    formatSpokenDuration(resources, settings.endMs),
+                    formatSpokenDuration(resources, clipDurationMs),
+                )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Trim Clip",
+                    text = stringResource(R.string.section_trim_clip),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
                     text =
-                        "${formatDuration(settings.startMs)} – ${formatDuration(settings.endMs)} " +
-                            "(${formatDuration(clipDurationMs)})",
+                        stringResource(
+                            R.string.trim_range_display,
+                            formatDuration(resources, settings.startMs),
+                            formatDuration(resources, settings.endMs),
+                            formatDuration(resources, clipDurationMs),
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier =
-                        Modifier.semantics {
-                            contentDescription =
-                                "From ${formatSpokenDuration(settings.startMs)} to " +
-                                    "${formatSpokenDuration(settings.endMs)}, " +
-                                    "clip length ${formatSpokenDuration(clipDurationMs)}"
-                        },
+                    modifier = Modifier.semantics { contentDescription = spokenTrimState },
                 )
             }
+            val trimRangeCd = stringResource(R.string.cd_trim_range_slider)
             RangeSlider(
                 value = settings.startMs.toFloat()..settings.endMs.toFloat(),
                 onValueChange = { range ->
@@ -292,15 +332,16 @@ private fun TrimClipCard(
                 valueRange = 0f..totalDuration,
                 modifier =
                     Modifier.testTag("trim_range_slider").semantics {
-                        contentDescription = "Trim clip range"
-                        stateDescription =
-                            "From ${formatSpokenDuration(settings.startMs)} to " +
-                                "${formatSpokenDuration(settings.endMs)}, " +
-                                "clip length ${formatSpokenDuration(clipDurationMs)}"
+                        contentDescription = trimRangeCd
+                        stateDescription = spokenTrimState
                     },
             )
             // Accessible discrete trim controls for Switch Access, Voice Access, and TalkBack
             // users.
+            val trimStartDecCd = stringResource(R.string.cd_trim_start_dec)
+            val trimStartIncCd = stringResource(R.string.cd_trim_start_inc)
+            val trimEndDecCd = stringResource(R.string.cd_trim_end_dec)
+            val trimEndIncCd = stringResource(R.string.cd_trim_end_inc)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -316,10 +357,10 @@ private fun TrimClipCard(
                     enabled = settings.startMs > 0L,
                     modifier =
                         Modifier.heightIn(min = 48.dp).testTag("trim_start_dec").semantics {
-                            contentDescription = "Decrease start time by 0.5 seconds"
+                            contentDescription = trimStartDecCd
                         },
                 ) {
-                    Text("Start -0.5s")
+                    Text(stringResource(R.string.action_trim_start_dec))
                 }
                 OutlinedButton(
                     onClick = {
@@ -333,10 +374,10 @@ private fun TrimClipCard(
                     enabled = settings.startMs + 100L < settings.endMs,
                     modifier =
                         Modifier.heightIn(min = 48.dp).testTag("trim_start_inc").semantics {
-                            contentDescription = "Increase start time by 0.5 seconds"
+                            contentDescription = trimStartIncCd
                         },
                 ) {
-                    Text("Start +0.5s")
+                    Text(stringResource(R.string.action_trim_start_inc))
                 }
                 OutlinedButton(
                     onClick = {
@@ -350,10 +391,10 @@ private fun TrimClipCard(
                     enabled = settings.endMs - 100L > settings.startMs,
                     modifier =
                         Modifier.heightIn(min = 48.dp).testTag("trim_end_dec").semantics {
-                            contentDescription = "Decrease end time by 0.5 seconds"
+                            contentDescription = trimEndDecCd
                         },
                 ) {
-                    Text("End -0.5s")
+                    Text(stringResource(R.string.action_trim_end_dec))
                 }
                 OutlinedButton(
                     onClick = {
@@ -366,10 +407,10 @@ private fun TrimClipCard(
                     enabled = settings.endMs < durationMs,
                     modifier =
                         Modifier.heightIn(min = 48.dp).testTag("trim_end_inc").semantics {
-                            contentDescription = "Increase end time by 0.5 seconds"
+                            contentDescription = trimEndIncCd
                         },
                 ) {
-                    Text("End +0.5s")
+                    Text(stringResource(R.string.action_trim_end_inc))
                 }
             }
         }
@@ -396,70 +437,65 @@ private fun EncodingQualityCard(
                     maxDimensionPx = settings.maxDimensionPx,
                     alignment = 2,
                 )
+            val outputResolutionCd = stringResource(R.string.cd_output_resolution, outW, outH)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Resolution",
+                    text = stringResource(R.string.section_resolution),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    text = "${outW}×$outH",
+                    text = stringResource(R.string.resolution_dimensions, outW, outH),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier =
-                        Modifier.semantics {
-                            contentDescription = "Output resolution $outW by $outH pixels"
-                        },
+                    modifier = Modifier.semantics { contentDescription = outputResolutionCd },
                 )
             }
 
             val presets: List<Pair<String, Int?>> =
                 listOf(
-                    "Original" to null,
-                    "1080p" to 1080,
-                    "720p" to 720,
-                    "480p" to 480,
-                    "360p" to 360,
+                    stringResource(R.string.resolution_preset_original) to null,
+                    stringResource(R.string.resolution_preset_px, 1080) to 1080,
+                    stringResource(R.string.resolution_preset_px, 720) to 720,
+                    stringResource(R.string.resolution_preset_px, 480) to 480,
+                    stringResource(R.string.resolution_preset_px, 360) to 360,
                 )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 presets.forEach { (label, dim) ->
+                    val presetCd = stringResource(R.string.cd_resolution_preset, label)
                     FilterChip(
                         selected = settings.maxDimensionPx == dim,
                         onClick = { onSettingsChange(settings.copy(maxDimensionPx = dim)) },
                         label = { Text(label) },
-                        modifier =
-                            Modifier.semantics {
-                                contentDescription = "Resolution preset $label"
-                            },
+                        modifier = Modifier.semantics { contentDescription = presetCd },
                     )
                 }
             }
 
             val maxFps = if (settings.format == OutputFormat.WEBM) 60f else 30f
+            val fpsSpoken = pluralStringResource(R.plurals.fps_spoken, settings.fps, settings.fps)
+            val frameRateCd = stringResource(R.string.cd_frame_rate)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Frame Rate",
+                    text = stringResource(R.string.section_frame_rate),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    text = "${settings.fps} fps",
+                    text = stringResource(R.string.fps_value, settings.fps),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier =
-                        Modifier.semantics {
-                            contentDescription = "${settings.fps} frames per second"
-                        },
+                    modifier = Modifier.semantics { contentDescription = fpsSpoken },
                 )
             }
             Slider(
@@ -469,8 +505,8 @@ private fun EncodingQualityCard(
                 steps = (maxFps.toInt() - 2).coerceAtLeast(0),
                 modifier =
                     Modifier.testTag("fps_slider").semantics {
-                        contentDescription = "Frame rate"
-                        stateDescription = "${settings.fps} frames per second"
+                        contentDescription = frameRateCd
+                        stateDescription = fpsSpoken
                     },
             )
 
@@ -478,17 +514,19 @@ private fun EncodingQualityCard(
                 settings.format != OutputFormat.GIF &&
                     !(settings.format == OutputFormat.WEBP && settings.losslessWebp)
             ) {
+                val qualityCd = stringResource(R.string.section_quality)
+                val qualityState = stringResource(R.string.cd_percent_value, settings.quality)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Quality",
+                        text = qualityCd,
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        text = "${settings.quality}%",
+                        text = stringResource(R.string.percent_value, settings.quality),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -500,8 +538,8 @@ private fun EncodingQualityCard(
                     steps = 15,
                     modifier =
                         Modifier.testTag("quality_slider").semantics {
-                            contentDescription = "Quality"
-                            stateDescription = "${settings.quality} percent"
+                            contentDescription = qualityCd
+                            stateDescription = qualityState
                         },
                 )
             }
@@ -531,7 +569,11 @@ private fun FormatOptionsCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "${settings.format.displayName} Options",
+                    text =
+                        stringResource(
+                            R.string.section_format_options,
+                            settings.format.displayName,
+                        ),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.semantics { heading() },
                 )
@@ -539,8 +581,8 @@ private fun FormatOptionsCard(
 
             if (settings.format == OutputFormat.GIF || settings.format == OutputFormat.WEBP) {
                 SwitchRow(
-                    title = "Loop infinitely",
-                    subtitle = "Play continuously instead of stopping after 1 loop",
+                    title = stringResource(R.string.option_loop_infinitely_title),
+                    subtitle = stringResource(R.string.option_loop_infinitely_subtitle),
                     checked = settings.loopCount == 0,
                     onCheckedChange = { loopInfinitely ->
                         onSettingsChange(settings.copy(loopCount = if (loopInfinitely) 0 else 1))
@@ -551,8 +593,8 @@ private fun FormatOptionsCard(
             when (settings.format) {
                 OutputFormat.GIF -> {
                     SwitchRow(
-                        title = "Ordered dithering",
-                        subtitle = "Reduces color banding on smooth gradients",
+                        title = stringResource(R.string.option_dithering_title),
+                        subtitle = stringResource(R.string.option_dithering_subtitle),
                         checked = settings.dither,
                         onCheckedChange = { onSettingsChange(settings.copy(dither = it)) },
                     )
@@ -560,36 +602,40 @@ private fun FormatOptionsCard(
 
                 OutputFormat.WEBP -> {
                     SwitchRow(
-                        title = "Lossless WebP",
-                        subtitle = "Exact pixel quality with larger file sizes",
+                        title = stringResource(R.string.option_lossless_webp_title),
+                        subtitle = stringResource(R.string.option_lossless_webp_subtitle),
                         checked = settings.losslessWebp,
                         onCheckedChange = { onSettingsChange(settings.copy(losslessWebp = it)) },
                     )
                 }
 
                 OutputFormat.WEBM -> {
-                    Text("Video Codec", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = stringResource(R.string.option_video_codec),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         WebmCodec.entries.forEach { codec ->
+                            val codecDesc = stringResource(codec.descriptionResId())
+                            val codecCd = stringResource(R.string.cd_webm_codec, codecDesc)
                             FilterChip(
                                 selected = settings.webmCodec == codec,
                                 onClick = { onSettingsChange(settings.copy(webmCodec = codec)) },
                                 label = { Text(codec.name) },
-                                modifier =
-                                    Modifier.semantics {
-                                        contentDescription = "WebM codec ${codec.displayName}"
-                                    },
+                                modifier = Modifier.semantics { contentDescription = codecCd },
                             )
                         }
                     }
                     SwitchRow(
-                        title = "Include audio",
+                        title = stringResource(R.string.option_include_audio_title),
                         subtitle =
-                            if (hasAudio) {
-                                "Keep audio track in WebM when supported"
-                            } else {
-                                "Source video has no audio track"
-                            },
+                            stringResource(
+                                if (hasAudio) {
+                                    R.string.option_include_audio_subtitle
+                                } else {
+                                    R.string.option_no_audio_subtitle
+                                }
+                            ),
                         checked = settings.includeAudio && hasAudio,
                         enabled = hasAudio,
                         onCheckedChange = { onSettingsChange(settings.copy(includeAudio = it)) },
@@ -640,3 +686,9 @@ private fun SwitchRow(
         )
     }
 }
+
+private fun WebmCodec.descriptionResId(): Int =
+    when (this) {
+        WebmCodec.VP8 -> R.string.webm_codec_vp8_description
+        WebmCodec.VP9 -> R.string.webm_codec_vp9_description
+    }

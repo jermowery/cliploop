@@ -89,7 +89,11 @@ class ClipLoopAccessibilityTest {
     @Test
     fun homeAndErrorBanner_exposeHeadingsAndAssertiveLiveRegion() {
         setClipLoopContent(
-            state = MainUiState(stage = ScreenStage.HOME, errorMessage = "Could not open video.")
+            state =
+                MainUiState(
+                    stage = ScreenStage.HOME,
+                    errorMessage = UiText.DynamicString("Could not open video."),
+                )
         )
 
         composeRule.onNodeWithText("Convert Videos Offline").assert(hasHeading())

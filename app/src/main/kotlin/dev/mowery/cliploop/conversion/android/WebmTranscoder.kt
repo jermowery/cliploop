@@ -9,6 +9,7 @@ import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import dev.mowery.cliploop.R
 import dev.mowery.cliploop.conversion.util.GeometryUtils
 import dev.mowery.cliploop.conversion.util.YuvConverter
 import dev.mowery.cliploop.conversion.util.YuvOutputTarget
@@ -237,7 +238,12 @@ class WebmTranscoder(context: Context) {
                     ConversionProgress(
                         currentFrame = frame.index + 1,
                         totalFrames = total,
-                        statusText = "Encoding WebM frame ${frame.index + 1} of $total",
+                        statusText =
+                            appContext.getString(
+                                R.string.progress_encoding_webm_frame,
+                                frame.index + 1,
+                                total,
+                            ),
                     )
                 )
             }
@@ -340,7 +346,7 @@ class WebmTranscoder(context: Context) {
             if (addedAudio.isSuccess) {
                 session.audioTrackIndex = addedAudio.getOrThrow()
             } else {
-                session.audioNotice = "Audio omitted (muxer rejected audio track format)."
+                session.audioNotice = appContext.getString(R.string.notice_audio_omitted_muxer)
             }
         }
         session.muxer.start()
@@ -392,14 +398,20 @@ class WebmTranscoder(context: Context) {
         onProgress: (ConversionProgress) -> Unit,
     ): Pair<PreparedAudio?, String?> {
         if (!settings.includeAudio || !metadata.hasAudio) return null to null
-        onProgress(ConversionProgress(0, totalFrames, "Preparing audio track..."))
+        onProgress(
+            ConversionProgress(
+                0,
+                totalFrames,
+                appContext.getString(R.string.progress_preparing_audio),
+            )
+        )
         val attempt = runCatching {
             prepareAudioTrack(metadata, settings.startMs * 1_000L, settings.endMs * 1_000L)
         }
         return if (attempt.isSuccess) {
             attempt.getOrNull() to null
         } else {
-            null to "Audio omitted (device lacks compatible WebM audio encoding for this track)."
+            null to appContext.getString(R.string.notice_audio_omitted_unsupported)
         }
     }
 

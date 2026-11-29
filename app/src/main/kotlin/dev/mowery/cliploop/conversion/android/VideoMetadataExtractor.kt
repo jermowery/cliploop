@@ -9,6 +9,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import dev.mowery.cliploop.R
 import dev.mowery.cliploop.model.VideoMetadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,7 +75,7 @@ class AndroidVideoMetadataSource(context: Context) : VideoMetadataSource {
             val resolvedHeight = if (height > 0) height else tracks.height
 
             require(resolvedWidth > 0 && resolvedHeight > 0) {
-                "Could not read video dimensions from the selected file."
+                appContext.getString(R.string.error_read_video_dimensions)
             }
 
             VideoMetadata(
@@ -182,7 +183,9 @@ class AndroidVideoMetadataSource(context: Context) : VideoMetadataSource {
                     }
                 }
         }
-        val fallbackName = uri.lastPathSegment?.substringAfterLast('/') ?: "video"
+        val fallbackName =
+            uri.lastPathSegment?.substringAfterLast('/')
+                ?: appContext.getString(R.string.default_video_name)
         return (name ?: fallbackName) to size
     }
 }
