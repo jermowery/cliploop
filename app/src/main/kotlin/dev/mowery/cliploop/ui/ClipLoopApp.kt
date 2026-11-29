@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
+import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import androidx.compose.foundation.Image
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -81,6 +83,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,6 +111,7 @@ import kotlin.math.roundToLong
 
 private const val GITHUB_REPO_URL = "https://github.com/jermowery/cliploop"
 private const val PRIVACY_POLICY_URL = "https://mowery.dev/cliploop/privacy-policy.html"
+private const val TRIM_STEP_MS = 500L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -272,7 +283,9 @@ private fun ErrorBanner(
             containerColor = MaterialTheme.colorScheme.errorContainer,
             contentColor = MaterialTheme.colorScheme.onErrorContainer,
         ),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("error_banner"),
     ) {
         Row(
             modifier = Modifier
@@ -284,7 +297,12 @@ private fun ErrorBanner(
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics {
+                        liveRegion = LiveRegionMode.Assertive
+                        contentDescription = "Error: $message"
+                    },
             )
             IconButton(onClick = onDismiss) {
                 Icon(imageVector = Icons.Default.Close, contentDescription = "Dismiss error")
@@ -331,6 +349,7 @@ private fun HomeSection(
                 text = "Convert Videos Offline",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
             )
 
             Text(
@@ -345,6 +364,7 @@ private fun HomeSection(
                 onClick = onPickFromPhotos,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .testTag("pick_video_button"),
             ) {
                 Icon(imageVector = Icons.Default.VideoLibrary, contentDescription = null)
@@ -356,6 +376,7 @@ private fun HomeSection(
                 onClick = onBrowseFiles,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .testTag("browse_files_button"),
             ) {
                 Icon(imageVector = Icons.Default.FolderOpen, contentDescription = null)
@@ -391,7 +412,9 @@ private fun HomeSection(
     ) {
         TextButton(
             onClick = onOpenLicenses,
-            modifier = Modifier.testTag("home_licenses_button"),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("home_licenses_button"),
         ) {
             Text("Open Source Licenses (GPLv3)")
         }
@@ -400,7 +423,11 @@ private fun HomeSection(
 
 @Composable
 private fun LoadingSection() {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -408,7 +435,11 @@ private fun LoadingSection() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            CircularProgressIndicator()
+            CircularProgressIndicator(
+                modifier = Modifier.semantics {
+                    contentDescription = "Inspecting selected video"
+                },
+            )
             Text(
                 text = "Inspecting video...",
                 style = MaterialTheme.typography.titleMedium,
@@ -459,12 +490,15 @@ private fun EditorSection(
                 if (thumbnail != null) {
                     Image(
                         bitmap = thumbnail.asImageBitmap(),
-                        contentDescription = "Selected video thumbnail",
+                        contentDescription = "Preview thumbnail of ${metadata.displayName}",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    Icon(imageVector = Icons.Default.Movie, contentDescription = null)
+                    Icon(
+                        imageVector = Icons.Default.Movie,
+                        contentDescription = "Video file icon",
+                    )
                 }
             }
 
@@ -475,15 +509,29 @@ private fun EditorSection(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val spokenMeta = "${metadata.orientedWidth} by ${metadata.orientedHeight} pixels, " +
+                    "duration ${formatSpokenDuration(metadata.durationMs)}" +
+                    (metadata.fileSizeBytes?.let { ", size ${formatBytes(it)}" } ?: "")
                 Text(
                     text = "${metadata.orientedWidth}×${metadata.orientedHeight} · ${formatDuration(metadata.durationMs)}" +
                         (metadata.fileSizeBytes?.let { " · ${formatBytes(it)}" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { contentDescription = spokenMeta },
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = onChangeVideo) { Text("Photos") }
-                    TextButton(onClick = onBrowseFiles) { Text("Files") }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = onChangeVideo,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Change video from Photos"
+                        },
+                    ) { Text("Photos") }
+                    TextButton(
+                        onClick = onBrowseFiles,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Change video from Files"
+                        },
+                    ) { Text("Files") }
                 }
             }
         }
@@ -495,6 +543,7 @@ private fun EditorSection(
             text = "Output Format",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Medium,
+            modifier = Modifier.semantics { heading() },
         )
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             OutputFormat.entries.forEachIndexed { index, format ->
@@ -505,7 +554,11 @@ private fun EditorSection(
                         index = index,
                         count = OutputFormat.entries.size,
                     ),
-                    modifier = Modifier.testTag("format_${format.name}"),
+                    modifier = Modifier
+                        .testTag("format_${format.name}")
+                        .semantics {
+                            contentDescription = "Output format ${format.displayName}"
+                        },
                 ) {
                     Text(format.displayName)
                 }
@@ -520,16 +573,25 @@ private fun EditorSection(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val totalDuration = metadata.durationMs.toFloat().coerceAtLeast(100f)
+            val clipDurationMs = (settings.endMs - settings.startMs).coerceAtLeast(0L)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Trim Clip", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Trim Clip",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     text = "${formatDuration(settings.startMs)} – ${formatDuration(settings.endMs)} " +
-                        "(${formatDuration(settings.endMs - settings.startMs)})",
+                        "(${formatDuration(clipDurationMs)})",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.semantics {
+                        contentDescription = "From ${formatSpokenDuration(settings.startMs)} to " +
+                            "${formatSpokenDuration(settings.endMs)}, clip length ${formatSpokenDuration(clipDurationMs)}"
+                    },
                 )
             }
             RangeSlider(
@@ -538,7 +600,70 @@ private fun EditorSection(
                     onTrimRangeChanged(range.start.roundToLong(), range.endInclusive.roundToLong())
                 },
                 valueRange = 0f..totalDuration,
+                modifier = Modifier
+                    .testTag("trim_range_slider")
+                    .semantics {
+                        contentDescription = "Trim clip range"
+                        stateDescription = "From ${formatSpokenDuration(settings.startMs)} to " +
+                            "${formatSpokenDuration(settings.endMs)}, clip length ${formatSpokenDuration(clipDurationMs)}"
+                    },
             )
+            // Accessible discrete trim controls for Switch Access, Voice Access, and TalkBack users.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onTrimRangeChanged((settings.startMs - TRIM_STEP_MS).coerceAtLeast(0L), settings.endMs)
+                    },
+                    enabled = settings.startMs > 0L,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("trim_start_dec")
+                        .semantics { contentDescription = "Decrease start time by 0.5 seconds" },
+                ) {
+                    Text("Start -0.5s")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val maxStart = (settings.endMs - 100L).coerceAtLeast(0L)
+                        onTrimRangeChanged((settings.startMs + TRIM_STEP_MS).coerceAtMost(maxStart), settings.endMs)
+                    },
+                    enabled = settings.startMs + 100L < settings.endMs,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("trim_start_inc")
+                        .semantics { contentDescription = "Increase start time by 0.5 seconds" },
+                ) {
+                    Text("Start +0.5s")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val minEnd = (settings.startMs + 100L).coerceAtMost(metadata.durationMs)
+                        onTrimRangeChanged(settings.startMs, (settings.endMs - TRIM_STEP_MS).coerceAtLeast(minEnd))
+                    },
+                    enabled = settings.endMs - 100L > settings.startMs,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("trim_end_dec")
+                        .semantics { contentDescription = "Decrease end time by 0.5 seconds" },
+                ) {
+                    Text("End -0.5s")
+                }
+                OutlinedButton(
+                    onClick = {
+                        onTrimRangeChanged(settings.startMs, (settings.endMs + TRIM_STEP_MS).coerceAtMost(metadata.durationMs))
+                    },
+                    enabled = settings.endMs < metadata.durationMs,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("trim_end_inc")
+                        .semantics { contentDescription = "Increase end time by 0.5 seconds" },
+                ) {
+                    Text("End +0.5s")
+                }
+            }
         }
     }
 
@@ -560,11 +685,18 @@ private fun EditorSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Resolution", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Resolution",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     text = "${outW}×${outH}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Output resolution $outW by $outH pixels"
+                    },
                 )
             }
 
@@ -584,6 +716,9 @@ private fun EditorSection(
                         selected = settings.maxDimensionPx == dim,
                         onClick = { onMaxDimensionChanged(dim) },
                         label = { Text(label) },
+                        modifier = Modifier.semantics {
+                            contentDescription = "Resolution preset $label"
+                        },
                     )
                 }
             }
@@ -593,17 +728,31 @@ private fun EditorSection(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Frame Rate", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Frame Rate",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     text = "${settings.fps} fps",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.semantics {
+                        contentDescription = "${settings.fps} frames per second"
+                    },
                 )
             }
             Slider(
                 value = settings.fps.toFloat(),
                 onValueChange = { onFpsChanged(it.roundToInt()) },
                 valueRange = 1f..maxFps,
+                steps = (maxFps.toInt() - 2).coerceAtLeast(0),
+                modifier = Modifier
+                    .testTag("fps_slider")
+                    .semantics {
+                        contentDescription = "Frame rate"
+                        stateDescription = "${settings.fps} frames per second"
+                    },
             )
 
             if (settings.format != OutputFormat.GIF && !(settings.format == OutputFormat.WEBP && settings.losslessWebp)) {
@@ -611,7 +760,11 @@ private fun EditorSection(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("Quality", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "Quality",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.semantics { heading() },
+                    )
                     Text(
                         text = "${settings.quality}%",
                         style = MaterialTheme.typography.bodySmall,
@@ -622,6 +775,13 @@ private fun EditorSection(
                     value = settings.quality.toFloat(),
                     onValueChange = { onQualityChanged(it.roundToInt()) },
                     valueRange = 20f..100f,
+                    steps = 15,
+                    modifier = Modifier
+                        .testTag("quality_slider")
+                        .semantics {
+                            contentDescription = "Quality"
+                            stateDescription = "${settings.quality} percent"
+                        },
                 )
             }
         }
@@ -642,7 +802,11 @@ private fun EditorSection(
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )
-                Text("${settings.format.displayName} Options", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "${settings.format.displayName} Options",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
             }
 
             if (settings.format == OutputFormat.GIF || settings.format == OutputFormat.WEBP) {
@@ -681,6 +845,9 @@ private fun EditorSection(
                                 selected = settings.webmCodec == codec,
                                 onClick = { onWebmCodecChanged(codec) },
                                 label = { Text(codec.name) },
+                                modifier = Modifier.semantics {
+                                    contentDescription = "WebM codec ${codec.displayName}"
+                                },
                             )
                         }
                     }
@@ -704,7 +871,7 @@ private fun EditorSection(
         onClick = onStartConversion,
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .heightIn(min = 52.dp)
             .testTag("convert_button"),
     ) {
         Text("Convert to ${settings.format.displayName}")
@@ -720,7 +887,16 @@ private fun SwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -734,8 +910,9 @@ private fun SwitchRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             enabled = enabled,
+            modifier = Modifier.clearAndSetSemantics {},
         )
     }
 }
@@ -766,19 +943,31 @@ private fun ConvertingSection(
             Text(
                 text = "Converting to ${format.displayName}",
                 style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
             )
+            val pct = (progress.fraction * 100).roundToInt()
             LinearProgressIndicator(
                 progress = { progress.fraction },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        contentDescription = "Conversion progress"
+                        stateDescription = "$pct percent"
+                    },
             )
             Text(
-                text = "${(progress.fraction * 100).roundToInt()}% · ${progress.statusText}",
+                text = "$pct% · ${progress.statusText}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedButton(
                 onClick = onCancel,
-                modifier = Modifier.testTag("cancel_button"),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("cancel_button"),
             ) {
                 Text("Cancel")
             }
@@ -786,6 +975,7 @@ private fun ConvertingSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ResultSection(
     result: ConversionResult,
@@ -811,11 +1001,16 @@ private fun ResultSection(
                 text = "${result.format.displayName} Ready",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
             )
 
             if (result.format == OutputFormat.GIF || result.format == OutputFormat.WEBP) {
                 AnimatedImagePreview(
                     file = result.file,
+                    format = result.format,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 180.dp, max = 320.dp)
@@ -825,7 +1020,9 @@ private fun ResultSection(
             } else {
                 OutlinedButton(
                     onClick = onOpen,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                 ) {
                     Icon(imageVector = Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
@@ -833,11 +1030,14 @@ private fun ResultSection(
                 }
             }
 
+            val spokenStats = "${result.width} by ${result.height} pixels, ${result.frameCount} frames, " +
+                "duration ${formatSpokenDuration(result.durationMs)}, file size ${formatBytes(result.fileSizeBytes)}"
             Text(
                 text = "${result.width}×${result.height} · ${result.frameCount} frames · " +
                     "${formatDuration(result.durationMs)} · ${formatBytes(result.fileSizeBytes)}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { contentDescription = spokenStats },
             )
 
             result.audioOmittedNotice?.let { notice ->
@@ -857,6 +1057,7 @@ private fun ResultSection(
                     enabled = !isSaving && !isSaved,
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .testTag("save_button"),
                 ) {
                     Icon(
@@ -865,11 +1066,12 @@ private fun ResultSection(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        when {
+                        text = when {
                             isSaving -> "Saving..."
                             isSaved -> "Saved"
                             else -> "Save"
                         },
+                        maxLines = 2,
                     )
                 }
 
@@ -877,29 +1079,35 @@ private fun ResultSection(
                     onClick = onShare,
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .testTag("share_button"),
                 ) {
                     Icon(imageVector = Icons.Default.Share, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share")
+                    Text("Share", maxLines = 2)
                 }
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
                     onClick = onEditAgain,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
                 ) {
-                    Text("Edit Settings")
+                    Text("Edit Settings", maxLines = 2)
                 }
                 OutlinedButton(
                     onClick = onPickAnother,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
                 ) {
-                    Text("New Video")
+                    Text("New Video", maxLines = 2)
                 }
             }
         }
@@ -909,6 +1117,7 @@ private fun ResultSection(
 @Composable
 private fun AnimatedImagePreview(
     file: File,
+    format: OutputFormat,
     modifier: Modifier = Modifier,
 ) {
     var decodeFailed by remember(file) { mutableStateOf(false) }
@@ -929,9 +1138,12 @@ private fun AnimatedImagePreview(
             ImageView(ctx).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 adjustViewBounds = true
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                contentDescription = "Preview of converted ${format.displayName}"
             }
         },
         update = { imageView ->
+            imageView.contentDescription = "Preview of converted ${format.displayName}"
             runCatching {
                 val source = ImageDecoder.createSource(file)
                 val drawable = ImageDecoder.decodeDrawable(source)
@@ -944,6 +1156,7 @@ private fun AnimatedImagePreview(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AboutLicenseDialog(
     gplLicenseText: String?,
@@ -981,7 +1194,7 @@ private fun AboutLicenseDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(
                         onClick = {
                             runCatching {
@@ -1006,12 +1219,16 @@ private fun AboutLicenseDialog(
                     onClick = onOpenLicenses,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("open_licenses_button"),
                 ) {
                     Text("Open Source Licenses")
                 }
 
-                TextButton(onClick = { showFullGpl = !showFullGpl }) {
+                TextButton(
+                    onClick = { showFullGpl = !showFullGpl },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text(if (showFullGpl) "Hide Full GPLv3 Text" else "View Full GPLv3 Text")
                 }
 
@@ -1039,6 +1256,19 @@ private fun formatDuration(ms: Long): String {
     val seconds = totalSeconds % 60L
     val minutes = totalSeconds / 60L
     return String.format(Locale.US, "%d:%02d.%d", minutes, seconds, tenths)
+}
+
+private fun formatSpokenDuration(ms: Long): String {
+    val totalTenths = (ms.coerceAtLeast(0L) / 100L)
+    val tenths = totalTenths % 10L
+    val totalSeconds = totalTenths / 10L
+    val seconds = totalSeconds % 60L
+    val minutes = totalSeconds / 60L
+    return if (minutes > 0L) {
+        String.format(Locale.US, "%d minutes %d.%d seconds", minutes, seconds, tenths)
+    } else {
+        String.format(Locale.US, "%d.%d seconds", seconds, tenths)
+    }
 }
 
 private fun formatBytes(bytes: Long): String {

@@ -9,14 +9,18 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AssistChip
@@ -35,19 +39,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.mowery.cliploop.BuildConfig
 import dev.mowery.cliploop.model.OpenSourceCatalog
 import dev.mowery.cliploop.model.OpenSourceLibrary
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun OpenSourceLicensesScreen(
     gplLicenseText: String?,
@@ -55,8 +64,18 @@ fun OpenSourceLicensesScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     var showGplText by remember { mutableStateOf(false) }
     var showApacheText by remember { mutableStateOf(false) }
+
+    val openAndScrollToApache = {
+        showApacheText = true
+        scope.launch {
+            listState.animateScrollToItem(OpenSourceCatalog.thirdPartyLibraries.size + 2)
+        }
+        Unit
+    }
 
     BackHandler(onBack = onBack)
 
@@ -85,6 +104,7 @@ fun OpenSourceLicensesScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .widthIn(max = 640.dp)
                     .fillMaxSize()
@@ -97,7 +117,7 @@ fun OpenSourceLicensesScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ),
                     ) {
                         Column(
@@ -113,10 +133,16 @@ fun OpenSourceLicensesScreen(
                                     text = "${app.name} ${BuildConfig.VERSION_NAME}",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .semantics { heading() },
                                 )
                                 AssistChip(
                                     onClick = { showGplText = !showGplText },
                                     label = { Text(app.license.spdxId) },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = "Toggle GNU GPL v3.0 license text"
+                                    },
                                 )
                             }
                             Text(
@@ -129,18 +155,32 @@ fun OpenSourceLicensesScreen(
                                     "All video encoding and muxing run offline using Android OS APIs and pure Kotlin.",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { openExternalUrl(context, app.url) }) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(
+                                    onClick = { openExternalUrl(context, app.url) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .semantics {
+                                            contentDescription = "Open ClipLoop source code repository"
+                                        },
+                                ) {
                                     Text("Source Code")
                                 }
                                 TextButton(
                                     onClick = { openExternalUrl(context, "https://mowery.dev/cliploop/privacy-policy.html") },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .semantics {
+                                            contentDescription = "Open ClipLoop privacy policy"
+                                        },
                                 ) {
                                     Text("Privacy Policy")
                                 }
                                 TextButton(
                                     onClick = { showGplText = !showGplText },
-                                    modifier = Modifier.testTag("toggle_gpl_text"),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("toggle_gpl_text"),
                                 ) {
                                     Text(if (showGplText) "Hide GPLv3" else "View GPLv3")
                                 }
@@ -163,7 +203,9 @@ fun OpenSourceLicensesScreen(
                         text = "Third-Party Open Source Libraries",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(top = 4.dp),
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .semantics { heading() },
                     )
                 }
 
@@ -174,7 +216,7 @@ fun OpenSourceLicensesScreen(
                     LibraryNoticeCard(
                         library = library,
                         onOpenWebsite = { openExternalUrl(context, library.url) },
-                        onViewApache = { showApacheText = true },
+                        onViewApache = openAndScrollToApache,
                     )
                 }
 
@@ -198,10 +240,15 @@ fun OpenSourceLicensesScreen(
                                     text = "Apache License, Version 2.0",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .semantics { heading() },
                                 )
                                 TextButton(
                                     onClick = { showApacheText = !showApacheText },
-                                    modifier = Modifier.testTag("toggle_apache_text"),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("toggle_apache_text"),
                                 ) {
                                     Text(if (showApacheText) "Hide Full Text" else "View Full Text")
                                 }
@@ -223,6 +270,7 @@ fun OpenSourceLicensesScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LibraryNoticeCard(
     library: OpenSourceLibrary,
@@ -253,6 +301,9 @@ private fun LibraryNoticeCard(
                 AssistChip(
                     onClick = onViewApache,
                     label = { Text(library.license.spdxId) },
+                    modifier = Modifier.semantics {
+                        contentDescription = "View ${library.license.displayName} for ${library.name}"
+                    },
                 )
             }
             Text(
@@ -266,11 +317,25 @@ private fun LibraryNoticeCard(
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onOpenWebsite) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = onOpenWebsite,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = "Open ${library.name} project website"
+                        },
+                ) {
                     Text("Project")
                 }
-                TextButton(onClick = onViewApache) {
+                TextButton(
+                    onClick = onViewApache,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = "View ${library.license.displayName} full text for ${library.name}"
+                        },
+                ) {
                     Text(library.license.displayName)
                 }
             }
