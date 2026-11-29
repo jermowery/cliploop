@@ -1,0 +1,3 @@
+ClipLoop 1.3.2:
+- Restored Floyd-Steinberg dithering and hardware-scaled frame extraction for crisp GIF output quality.
+- Fixed GIF frame timing with cumulative centisecond delays so playback duration matches the original video clip.
