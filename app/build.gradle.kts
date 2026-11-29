@@ -29,9 +29,41 @@ val hasReleaseSigning =
         releaseKeyPassword != null &&
         file(releaseStorePath).exists()
 
+fun detectInstalledNdkVersion(): String? {
+    val localProps =
+        Properties().apply {
+            val f = rootProject.file("local.properties")
+            if (f.exists()) f.inputStream().use(::load)
+        }
+    val sdkDirPath =
+        localProps.getProperty("sdk.dir")?.takeIf { it.isNotBlank() }
+            ?: System.getenv("ANDROID_HOME")?.takeIf { it.isNotBlank() }
+            ?: System.getenv("ANDROID_SDK_ROOT")?.takeIf { it.isNotBlank() }
+    val ndkFromSdk =
+        sdkDirPath
+            ?.let { file(it).resolve("ndk") }
+            ?.takeIf { it.isDirectory }
+            ?.listFiles()
+            ?.filter { it.isDirectory && it.resolve("source.properties").isFile }
+            ?.maxByOrNull { it.name }
+            ?.name
+    val envNdkDir =
+        (System.getenv("ANDROID_NDK_LATEST_HOME") ?: System.getenv("ANDROID_NDK_HOME"))
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::file)
+            ?.takeIf { it.parentFile?.name == "ndk" && it.resolve("source.properties").isFile }
+            ?.name
+    return ndkFromSdk ?: envNdkDir
+}
+
+val installedNdkVersion = detectInstalledNdkVersion()
+
 android {
     namespace = "dev.mowery.cliploop"
     compileSdk = 36
+    if (installedNdkVersion != null) {
+        ndkVersion = installedNdkVersion
+    }
 
     defaultConfig {
         applicationId = "dev.mowery.cliploop"
@@ -63,6 +95,11 @@ android {
             )
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
+            }
+            if (installedNdkVersion != null) {
+                ndk {
+                    debugSymbolLevel = "SYMBOL_TABLE"
+                }
             }
         }
     }

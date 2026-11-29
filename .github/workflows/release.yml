@@ -93,16 +93,29 @@ jobs:
             -PversionCode="${{ steps.version.outputs.version_code }}"
 
       - name: Stage release artifacts and SHA-256 checksums
+        id: stage
         run: |
           mkdir -p dist
           VER="${{ steps.version.outputs.version_name }}"
           APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
           MAP_SRC="app/build/outputs/mapping/release/mapping.txt"
+          SYM_SRC="app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip"
+          LIB_DIR="app/build/intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib"
           cp "$APK_SRC" "dist/cliploop-${VER}.apk"
           cp "$AAB_SRC" "dist/cliploop-${VER}.aab"
           if [[ -f "$MAP_SRC" ]]; then
             cp "$MAP_SRC" "dist/cliploop-${VER}-mapping.txt"
+          fi
+          if [[ -f "$SYM_SRC" ]]; then
+            cp "$SYM_SRC" "dist/cliploop-${VER}-native-debug-symbols.zip"
+          elif [[ -d "$LIB_DIR" ]]; then
+            (cd "$LIB_DIR" && zip -r -X "${OLDPWD}/dist/cliploop-${VER}-native-debug-symbols.zip" . -x '.*' '*/.*')
+          fi
+          if unzip -l "$AAB_SRC" | grep -q 'BUNDLE-METADATA/com\.android\.tools\.build\.debugsymbols/'; then
+            echo "has_embedded_symbols=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_embedded_symbols=false" >> "$GITHUB_OUTPUT"
           fi
           (cd dist && sha256sum * > SHA256SUMS.txt)
 
@@ -135,6 +148,7 @@ jobs:
           packageName: dev.mowery.cliploop
           releaseFiles: app/build/outputs/bundle/release/app-release.aab
           mappingFile: app/build/outputs/mapping/release/mapping.txt
+          debugSymbols: ${{ steps.stage.outputs.has_embedded_symbols == 'true' && '' || format('dist/cliploop-{0}-native-debug-symbols.zip', steps.version.outputs.version_name) }}
           whatsNewDirectory: distribution/whatsnew
           track: ${{ github.event.inputs.track || 'internal' }}
           status: ${{ github.event.inputs.status || 'completed' }}

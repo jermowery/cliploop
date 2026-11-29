@@ -45,10 +45,15 @@ jobs:
       - name: Verify Play Store compliance (16 KB ELF alignment and zero sensitive permissions)
         run: |
           python3 - <<'PY'
-          import zipfile, struct, sys
+          import os, zipfile, struct, sys
+          has_so = False
+          sym_entries = []
           with zipfile.ZipFile("app/build/outputs/bundle/release/app-release.aab") as z:
               for name in z.namelist():
+                  if name.startswith("BUNDLE-METADATA/com.android.tools.build.debugsymbols/") and name.endswith(".sym"):
+                      sym_entries.append(name)
                   if name.endswith(".so"):
+                      has_so = True
                       if not name.endswith("/libandroidx.graphics.path.so"):
                           print(f"Unexpected native library: {name}", file=sys.stderr)
                           sys.exit(1)
@@ -63,6 +68,18 @@ jobs:
                                   if p_align < 0x4000:
                                       print(f"{name} PT_LOAD p_align {hex(p_align)} < 16KB", file=sys.stderr)
                                       sys.exit(1)
+          sdk_dir = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+          has_ndk = bool(
+              sdk_dir
+              and os.path.isdir(os.path.join(sdk_dir, "ndk"))
+              and any(
+                  os.path.isfile(os.path.join(sdk_dir, "ndk", d, "source.properties"))
+                  for d in os.listdir(os.path.join(sdk_dir, "ndk"))
+              )
+          )
+          if has_so and has_ndk and not sym_entries:
+              print("Missing BUNDLE-METADATA native debug symbols despite installed NDK", file=sys.stderr)
+              sys.exit(1)
           import xml.etree.ElementTree as ET
           root = ET.parse("app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml").getroot()
           ns = "{http://schemas.android.com/apk/res/android}"
@@ -72,7 +89,7 @@ jobs:
                   if forbidden in p:
                       print(f"Forbidden permission in merged manifest: {p}", file=sys.stderr)
                       sys.exit(1)
-          print(f"Compliance checks passed: 16KB aligned, manifest uses-permissions={perms}")
+          print(f"Compliance checks passed: 16KB aligned, debugsymbols={len(sym_entries)} ({sym_entries}), has_ndk={has_ndk}, manifest uses-permissions={perms}")
           PY
 
       - name: Upload test, Detekt, and lint reports on failure
