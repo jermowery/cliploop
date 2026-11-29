@@ -3,8 +3,6 @@
 package dev.mowery.cliploop.ui
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,8 +36,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,12 +60,13 @@ fun OpenSourceLicensesScreen(
     gplLicenseText: String?,
     apacheLicenseText: String?,
     onBack: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var showGplText by remember { mutableStateOf(false) }
-    var showApacheText by remember { mutableStateOf(false) }
+    var showGplText by rememberSaveable { mutableStateOf(false) }
+    var showApacheText by rememberSaveable { mutableStateOf(false) }
 
     val openAndScrollToApache = {
         showApacheText = true
@@ -80,6 +79,7 @@ fun OpenSourceLicensesScreen(
     BackHandler(onBack = onBack)
 
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
                 title = { Text("Open Source Licenses", fontWeight = FontWeight.SemiBold) },
@@ -167,7 +167,7 @@ fun OpenSourceLicensesScreen(
                                     Text("Source Code")
                                 }
                                 TextButton(
-                                    onClick = { openExternalUrl(context, "https://mowery.dev/cliploop/privacy-policy.html") },
+                                    onClick = { openExternalUrl(context, PRIVACY_POLICY_URL) },
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .semantics {
@@ -340,11 +340,5 @@ private fun LibraryNoticeCard(
                 }
             }
         }
-    }
-}
-
-private fun openExternalUrl(context: Context, url: String) {
-    runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 }

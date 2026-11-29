@@ -3,6 +3,7 @@
 package dev.mowery.cliploop.model
 
 import android.net.Uri
+import dev.mowery.cliploop.conversion.util.GeometryUtils
 
 /** Metadata extracted from a selected source video. */
 data class VideoMetadata(
@@ -18,9 +19,9 @@ data class VideoMetadata(
 ) {
     /** Display width after applying [rotationDegrees]. */
     val orientedWidth: Int
-        get() = if (rotationDegrees == 90 || rotationDegrees == 270) height else width
+        get() = GeometryUtils.effectiveDimensions(width, height, rotationDegrees).first
 
     /** Display height after applying [rotationDegrees]. */
     val orientedHeight: Int
-        get() = if (rotationDegrees == 90 || rotationDegrees == 270) width else height
+        get() = GeometryUtils.effectiveDimensions(width, height, rotationDegrees).second
 }

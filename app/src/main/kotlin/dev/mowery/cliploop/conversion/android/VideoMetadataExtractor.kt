@@ -21,8 +21,10 @@ interface VideoMetadataSource {
 
 /** Android framework implementation using [MediaMetadataRetriever] and [MediaExtractor]. */
 class AndroidVideoMetadataSource(
-    private val context: Context,
+    context: Context,
 ) : VideoMetadataSource {
+
+    private val appContext = context.applicationContext
 
     override suspend fun extractMetadata(uri: Uri): VideoMetadata = withContext(Dispatchers.IO) {
         val (displayName, fileSizeBytes) = queryDisplayInfo(uri)
@@ -37,7 +39,7 @@ class AndroidVideoMetadataSource(
         var frameRate: Float? = null
 
         try {
-            retriever.setDataSource(context, uri)
+            retriever.setDataSource(appContext, uri)
             durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
             width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
@@ -50,7 +52,7 @@ class AndroidVideoMetadataSource(
                 ?.equals("yes", ignoreCase = true) == true
 
             runCatching {
-                extractor.setDataSource(context, uri, null)
+                extractor.setDataSource(appContext, uri, null)
                 for (i in 0 until extractor.trackCount) {
                     val format = extractor.getTrackFormat(i)
                     val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
@@ -61,9 +63,7 @@ class AndroidVideoMetadataSource(
                         if (height <= 0 && format.containsKey(MediaFormat.KEY_HEIGHT)) {
                             height = format.getInteger(MediaFormat.KEY_HEIGHT)
                         }
-                        if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
-                            frameRate = format.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat()
-                        }
+                        frameRate = readFrameRate(format) ?: frameRate
                     } else if (mime.startsWith("audio/")) {
                         hasAudio = true
                     }
@@ -98,7 +98,7 @@ class AndroidVideoMetadataSource(
     ): Bitmap? = withContext(Dispatchers.IO) {
         val retriever = MediaMetadataRetriever()
         try {
-            retriever.setDataSource(context, uri)
+            retriever.setDataSource(appContext, uri)
             retriever.getScaledFrameAtTime(
                 timeUs.coerceAtLeast(0L),
                 MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
@@ -112,11 +112,18 @@ class AndroidVideoMetadataSource(
         }
     }
 
+    private fun readFrameRate(format: MediaFormat): Float? {
+        if (!format.containsKey(MediaFormat.KEY_FRAME_RATE)) return null
+        return runCatching { format.getFloat(MediaFormat.KEY_FRAME_RATE) }
+            .recoverCatching { format.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat() }
+            .getOrNull()
+    }
+
     private fun queryDisplayInfo(uri: Uri): Pair<String, Long?> {
         var name: String? = null
         var size: Long? = null
         runCatching {
-            context.contentResolver.query(
+            appContext.contentResolver.query(
                 uri,
                 arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
                 null,

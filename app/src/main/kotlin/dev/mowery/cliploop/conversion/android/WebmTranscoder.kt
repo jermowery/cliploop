@@ -27,8 +27,10 @@ import kotlin.math.roundToLong
  * plus optional Vorbis/Opus audio with graceful video-only fallback).
  */
 class WebmTranscoder(
-    private val context: Context,
+    context: Context,
 ) {
+    private val appContext = context.applicationContext
+
     private data class EncodedAudioPacket(
         val bytes: ByteArray,
         val ptsUs: Long,
@@ -121,7 +123,7 @@ class WebmTranscoder(
                         outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             check(!muxerStarted) { "Video output format changed after muxer started" }
                             videoTrackIndex = muxer.addTrack(encoder.outputFormat)
-                            if (preparedAudio != null) {
+                            if (preparedAudio != null && preparedAudio.packets.isNotEmpty()) {
                                 val addedAudio = runCatching { muxer.addTrack(preparedAudio.format) }
                                 if (addedAudio.isSuccess) {
                                     audioTrackIndex = addedAudio.getOrThrow()
@@ -158,7 +160,7 @@ class WebmTranscoder(
             }
 
             VideoFrameExtractor.extractFrames(
-                context = context,
+                context = appContext,
                 uri = metadata.uri,
                 timestampsUs = timestampsUs,
                 targetWidth = targetWidth,
@@ -266,9 +268,9 @@ class WebmTranscoder(
     }
 
     private fun createVideoEncoder(mime: String): MediaCodec {
-        return runCatching { MediaCodec.createEncoderByType(mime) }.getOrElse {
-            MediaCodec.createByCodecName("c2.android.vp8.encoder")
-        }
+        return runCatching { MediaCodec.createEncoderByType(mime) }
+            .recoverCatching { MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_VP8) }
+            .getOrElse { MediaCodec.createByCodecName("c2.android.vp8.encoder") }
     }
 
     private suspend fun prepareAudioTrack(
@@ -278,7 +280,7 @@ class WebmTranscoder(
     ): PreparedAudio? {
         val extractor = MediaExtractor()
         try {
-            extractor.setDataSource(context, metadata.uri, null)
+            extractor.setDataSource(appContext, metadata.uri, null)
             var audioTrack = -1
             var srcFormat: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
@@ -391,7 +393,9 @@ class WebmTranscoder(
                 if (!extractorDone) {
                     val decIn = decoder.dequeueInputBuffer(5_000L)
                     if (decIn >= 0) {
-                        val buf = decoder.getInputBuffer(decIn)!!
+                        val buf = checkNotNull(decoder.getInputBuffer(decIn)) {
+                            "Decoder returned null input buffer at index $decIn"
+                        }
                         val sampleSize = extractor.readSampleData(buf, 0)
                         val pts = extractor.sampleTime
                         if (sampleSize < 0 || pts > endUs) {
@@ -407,11 +411,15 @@ class WebmTranscoder(
                 if (!decoderDone) {
                     val decOut = decoder.dequeueOutputBuffer(decInfo, 5_000L)
                     if (decOut >= 0) {
-                        val pcmBuf = decoder.getOutputBuffer(decOut)!!
+                        val pcmBuf = checkNotNull(decoder.getOutputBuffer(decOut)) {
+                            "Decoder returned null output buffer at index $decOut"
+                        }
                         val isEos = (decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                         if (decInfo.size > 0 && decInfo.presentationTimeUs >= startUs) {
                             val encIn = dequeueInputBufferCancellable(encoder)
-                            val encInBuf = encoder.getInputBuffer(encIn)!!
+                            val encInBuf = checkNotNull(encoder.getInputBuffer(encIn)) {
+                                "Audio encoder returned null input buffer at index $encIn"
+                            }
                             encInBuf.clear()
                             pcmBuf.position(decInfo.offset)
                             val toCopy = minOf(decInfo.size, encInBuf.remaining())
@@ -441,7 +449,9 @@ class WebmTranscoder(
                     }
 
                     encOut >= 0 -> {
-                        val outBuf = encoder.getOutputBuffer(encOut)!!
+                        val outBuf = checkNotNull(encoder.getOutputBuffer(encOut)) {
+                            "Audio encoder returned null output buffer at index $encOut"
+                        }
                         if ((encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && encInfo.size > 0) {
                             val bytes = ByteArray(encInfo.size)
                             outBuf.position(encInfo.offset)

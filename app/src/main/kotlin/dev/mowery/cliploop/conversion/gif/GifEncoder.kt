@@ -13,7 +13,7 @@ class GifEncoder(
     private val canvasWidth: Int,
     private val canvasHeight: Int,
     loopCount: Int = 0,
-) {
+) : AutoCloseable {
     private var finished = false
 
     init {
@@ -96,6 +96,10 @@ class GifEncoder(
             output.write(0x3B)
             output.flush()
         }
+    }
+
+    override fun close() {
+        finish()
     }
 
     private fun writeShortLe(value: Int) {

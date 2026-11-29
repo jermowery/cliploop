@@ -39,10 +39,11 @@ interface VideoConverter {
  * Produces Animated GIF, Animated WebP, and WebM files inside `cacheDir/converted/`.
  */
 class AndroidVideoConverter(
-    private val context: Context,
+    context: Context,
 ) : VideoConverter {
 
-    private val webmTranscoder = WebmTranscoder(context)
+    private val appContext = context.applicationContext
+    private val webmTranscoder = WebmTranscoder(appContext)
 
     override suspend fun convert(
         metadata: VideoMetadata,
@@ -50,7 +51,7 @@ class AndroidVideoConverter(
         onProgress: (ConversionProgress) -> Unit,
     ): ConversionResult = withContext(Dispatchers.Default) {
         val validSettings = settings.validated(metadata.durationMs)
-        val outputDir = File(context.cacheDir, "converted").apply { mkdirs() }
+        val outputDir = File(appContext.cacheDir, "converted").apply { mkdirs() }
         pruneOldOutputs(outputDir)
 
         val baseName = metadata.displayName
@@ -93,37 +94,37 @@ class AndroidVideoConverter(
 
         try {
             BufferedOutputStream(FileOutputStream(outputFile), 64 * 1024).use { out ->
-                val encoder = GifEncoder(
+                GifEncoder(
                     output = out,
                     canvasWidth = targetWidth,
                     canvasHeight = targetHeight,
                     loopCount = settings.loopCount,
-                )
-                VideoFrameExtractor.extractFrames(
-                    context = context,
-                    uri = metadata.uri,
-                    timestampsUs = timestampsUs,
-                    targetWidth = targetWidth,
-                    targetHeight = targetHeight,
-                ) { index, total, bitmap ->
-                    currentCoroutineContext().ensureActive()
-                    bitmap.getPixels(argbPixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
-                    encoder.addFrame(
-                        argb = argbPixels,
-                        width = targetWidth,
-                        height = targetHeight,
-                        delayMs = delayMs,
-                        dither = settings.dither,
-                    )
-                    onProgress(
-                        ConversionProgress(
-                            currentFrame = index + 1,
-                            totalFrames = total,
-                            statusText = "Encoding GIF frame ${index + 1} of $total",
-                        ),
-                    )
+                ).use { encoder ->
+                    VideoFrameExtractor.extractFrames(
+                        context = appContext,
+                        uri = metadata.uri,
+                        timestampsUs = timestampsUs,
+                        targetWidth = targetWidth,
+                        targetHeight = targetHeight,
+                    ) { index, total, bitmap ->
+                        currentCoroutineContext().ensureActive()
+                        bitmap.getPixels(argbPixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
+                        encoder.addFrame(
+                            argb = argbPixels,
+                            width = targetWidth,
+                            height = targetHeight,
+                            delayMs = delayMs,
+                            dither = settings.dither,
+                        )
+                        onProgress(
+                            ConversionProgress(
+                                currentFrame = index + 1,
+                                totalFrames = total,
+                                statusText = "Encoding GIF frame ${index + 1} of $total",
+                            ),
+                        )
+                    }
                 }
-                encoder.finish()
             }
 
             return ConversionResult(
@@ -166,7 +167,7 @@ class AndroidVideoConverter(
 
         try {
             VideoFrameExtractor.extractFrames(
-                context = context,
+                context = appContext,
                 uri = metadata.uri,
                 timestampsUs = timestampsUs,
                 targetWidth = targetWidth,

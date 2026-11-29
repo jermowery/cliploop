@@ -25,10 +25,11 @@ object YuvConverter {
         uvRowStride: Int,
         uvPixelStride: Int,
     ) {
-        require(argb.size >= width * height) {
-            "ARGB array too small: ${argb.size} < ${width * height}"
-        }
         require(width > 0 && height > 0) { "Dimensions must be positive: ${width}x$height" }
+        val expectedPixels = width.toLong() * height.toLong()
+        require(argb.size.toLong() >= expectedPixels) {
+            "ARGB array too small: ${argb.size} < $expectedPixels"
+        }
 
         for (y in 0 until height) {
             val rowOffset = y * width

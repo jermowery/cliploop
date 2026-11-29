@@ -18,6 +18,9 @@ object MedianCutQuantizer {
 
     private const val PALETTE_COLORS = 256
     private const val LUT_SIZE = 32_768 // 5-5-5 RGB
+    private val BY_R = Comparator<ColorEntry> { a, b -> a.r.compareTo(b.r) }
+    private val BY_G = Comparator<ColorEntry> { a, b -> a.g.compareTo(b.g) }
+    private val BY_B = Comparator<ColorEntry> { a, b -> a.b.compareTo(b.b) }
 
     private data class ColorEntry(
         val r: Int,
@@ -83,9 +86,11 @@ object MedianCutQuantizer {
         height: Int,
         dither: Boolean,
     ): QuantizedFrame {
-        val pixelCount = width * height
-        require(argb.size >= pixelCount) { "ARGB array too small: ${argb.size} < $pixelCount" }
         require(width > 0 && height > 0) { "Dimensions must be positive: ${width}x$height" }
+        val totalPixels = width.toLong() * height.toLong()
+        require(totalPixels <= Int.MAX_VALUE.toLong()) { "Frame too large: ${width}x$height" }
+        val pixelCount = totalPixels.toInt()
+        require(argb.size >= pixelCount) { "ARGB array too small: ${argb.size} < $pixelCount" }
 
         // Fast path: if unique RGB colors <= 256, build exact palette with zero loss.
         val exactMap = LinkedHashMap<Int, Int>(256)
@@ -226,23 +231,13 @@ object MedianCutQuantizer {
         val rangeR = box.maxR - box.minR
         val rangeG = box.maxG - box.minG
         val rangeB = box.maxB - box.minB
-        val channel = when {
-            rangeR >= rangeG && rangeR >= rangeB -> 0
-            rangeG >= rangeR && rangeG >= rangeB -> 1
-            else -> 2
+        val comparator = when {
+            rangeR >= rangeG && rangeR >= rangeB -> BY_R
+            rangeG >= rangeR && rangeG >= rangeB -> BY_G
+            else -> BY_B
         }
 
-        box.entries.sortWith(
-            Comparator { a, b ->
-                when (channel) {
-                    0 -> a.r.compareTo(b.r)
-                    1 -> a.g.compareTo(b.g)
-                    else -> a.b.compareTo(b.b)
-                }
-            },
-            box.start,
-            box.end,
-        )
+        box.entries.sortWith(comparator, box.start, box.end)
 
         val halfWeight = box.totalCount / 2L
         var running = 0L
@@ -360,9 +355,15 @@ object MedianCutQuantizer {
                 }
             }
 
-            val tmpR = curErrR; curErrR = nextErrR; nextErrR = tmpR
-            val tmpG = curErrG; curErrG = nextErrG; nextErrG = tmpG
-            val tmpB = curErrB; curErrB = nextErrB; nextErrB = tmpB
+            val tmpR = curErrR
+            curErrR = nextErrR
+            nextErrR = tmpR
+            val tmpG = curErrG
+            curErrG = nextErrG
+            nextErrG = tmpG
+            val tmpB = curErrB
+            curErrB = nextErrB
+            nextErrB = tmpB
         }
     }
 }

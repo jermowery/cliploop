@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import androidx.core.graphics.scale
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -64,7 +65,7 @@ object VideoFrameExtractor {
     ): Bitmap {
         var working = source
         if (working.width != targetWidth || working.height != targetHeight) {
-            val scaled = Bitmap.createScaledBitmap(working, targetWidth, targetHeight, true)
+            val scaled = working.scale(targetWidth, targetHeight)
             if (scaled !== working) {
                 working.recycle()
                 working = scaled

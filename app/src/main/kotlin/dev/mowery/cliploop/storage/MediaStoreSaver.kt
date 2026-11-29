@@ -10,6 +10,8 @@ import android.provider.MediaStore
 import dev.mowery.cliploop.model.ConversionResult
 import dev.mowery.cliploop.model.OutputFormat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** Persists a converted file into the device gallery via MediaStore. */
@@ -22,11 +24,13 @@ interface GallerySaver {
  * Stores GIF/WebP under `Pictures/ClipLoop` and WebM under `Movies/ClipLoop`.
  */
 class MediaStoreSaver(
-    private val context: Context,
+    context: Context,
 ) : GallerySaver {
 
+    private val appContext = context.applicationContext
+
     override suspend fun save(result: ConversionResult): Uri = withContext(Dispatchers.IO) {
-        val resolver = context.contentResolver
+        val resolver = appContext.contentResolver
         val isVideo = result.format == OutputFormat.WEBM
         val collection = if (isVideo) {
             MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -55,6 +59,8 @@ class MediaStoreSaver(
                     input.copyTo(out, bufferSize = 64 * 1024)
                 }
             } ?: throw IllegalStateException("Failed to open MediaStore output stream")
+
+            currentCoroutineContext().ensureActive()
 
             val publishValues = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)

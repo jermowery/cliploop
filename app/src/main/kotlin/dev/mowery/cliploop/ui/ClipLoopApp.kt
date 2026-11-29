@@ -3,10 +3,12 @@
 package dev.mowery.cliploop.ui
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
-import android.net.Uri
+import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
@@ -75,6 +77,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +99,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import dev.mowery.cliploop.BuildConfig
 import dev.mowery.cliploop.conversion.util.GeometryUtils
 import dev.mowery.cliploop.model.ConversionProgress
@@ -104,13 +108,15 @@ import dev.mowery.cliploop.model.ConversionSettings
 import dev.mowery.cliploop.model.OutputFormat
 import dev.mowery.cliploop.model.VideoMetadata
 import dev.mowery.cliploop.model.WebmCodec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-private const val GITHUB_REPO_URL = "https://github.com/jermowery/cliploop"
-private const val PRIVACY_POLICY_URL = "https://mowery.dev/cliploop/privacy-policy.html"
+internal const val GITHUB_REPO_URL = "https://github.com/jermowery/cliploop"
+internal const val PRIVACY_POLICY_URL = "https://mowery.dev/cliploop/privacy-policy.html"
 private const val TRIM_STEP_MS = 500L
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -140,6 +146,7 @@ fun ClipLoopApp(
     onConsumeSnackbar: () -> Unit,
     onOpenAbout: () -> Unit,
     onDismissAbout: () -> Unit,
+    modifier: Modifier = Modifier,
     onOpenLicenses: () -> Unit = {},
     onCloseLicenses: () -> Unit = {},
 ) {
@@ -148,6 +155,7 @@ fun ClipLoopApp(
             gplLicenseText = state.gplLicenseText,
             apacheLicenseText = state.apacheLicenseText,
             onBack = onCloseLicenses,
+            modifier = modifier,
         )
         return
     }
@@ -163,6 +171,7 @@ fun ClipLoopApp(
     }
 
     Scaffold(
+        modifier = modifier,
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
@@ -924,8 +933,8 @@ private fun ConvertingSection(
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
-    DisposableEffect(Unit) {
-        val window = (context as? Activity)?.window
+    DisposableEffect(context) {
+        val window = context.findActivity()?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1120,7 +1129,30 @@ private fun AnimatedImagePreview(
     format: OutputFormat,
     modifier: Modifier = Modifier,
 ) {
+    var decodedDrawable by remember(file) { mutableStateOf<Drawable?>(null) }
     var decodeFailed by remember(file) { mutableStateOf(false) }
+
+    LaunchedEffect(file) {
+        decodedDrawable = null
+        decodeFailed = false
+        val loaded = runCatching {
+            withContext(Dispatchers.IO) {
+                val source = ImageDecoder.createSource(file)
+                ImageDecoder.decodeDrawable(source)
+            }
+        }
+        if (loaded.isSuccess) {
+            decodedDrawable = loaded.getOrNull()
+        } else {
+            decodeFailed = true
+        }
+    }
+
+    DisposableEffect(decodedDrawable) {
+        onDispose {
+            (decodedDrawable as? AnimatedImageDrawable)?.stop()
+        }
+    }
 
     if (decodeFailed) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -1132,6 +1164,7 @@ private fun AnimatedImagePreview(
         return
     }
 
+    val spokenDescription = "Preview of converted ${format.displayName}"
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -1139,19 +1172,21 @@ private fun AnimatedImagePreview(
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 adjustViewBounds = true
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                contentDescription = "Preview of converted ${format.displayName}"
+                contentDescription = spokenDescription
             }
         },
         update = { imageView ->
-            imageView.contentDescription = "Preview of converted ${format.displayName}"
-            runCatching {
-                val source = ImageDecoder.createSource(file)
-                val drawable = ImageDecoder.decodeDrawable(source)
+            imageView.contentDescription = spokenDescription
+            val drawable = decodedDrawable
+            if (imageView.drawable !== drawable) {
+                (imageView.drawable as? AnimatedImageDrawable)?.stop()
                 imageView.setImageDrawable(drawable)
                 (drawable as? AnimatedImageDrawable)?.start()
-            }.onFailure {
-                decodeFailed = true
             }
+        },
+        onRelease = { imageView ->
+            (imageView.drawable as? AnimatedImageDrawable)?.stop()
+            imageView.setImageDrawable(null)
         },
     )
 }
@@ -1164,7 +1199,7 @@ private fun AboutLicenseDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    var showFullGpl by remember { mutableStateOf(false) }
+    var showFullGpl by rememberSaveable { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1196,20 +1231,12 @@ private fun AboutLicenseDialog(
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)))
-                            }
-                        },
+                        onClick = { openExternalUrl(context, GITHUB_REPO_URL) },
                     ) {
                         Text("Source Code")
                     }
                     TextButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL)))
-                            }
-                        },
+                        onClick = { openExternalUrl(context, PRIVACY_POLICY_URL) },
                     ) {
                         Text("Privacy Policy")
                     }
@@ -1277,4 +1304,16 @@ private fun formatBytes(bytes: Long): String {
         bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
         else -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
     }
+}
+
+internal fun openExternalUrl(context: Context, url: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

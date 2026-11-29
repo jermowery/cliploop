@@ -148,6 +148,37 @@ class MainViewModelTest {
     }
 
     @Test
+    fun clearVideo_cancelsInFlightSaveAndResetsToHome() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val gatedSaver = object : GallerySaver {
+            override suspend fun save(result: ConversionResult): Uri {
+                gate.await()
+                return Uri.parse("content://media/external/images/media/99")
+            }
+        }
+        val gatedVm = MainViewModel(
+            metadataSource = metadataSource,
+            videoConverter = videoConverter,
+            gallerySaver = gatedSaver,
+            gplLicenseLoader = { "GNU GENERAL PUBLIC LICENSE Version 3" },
+        )
+
+        gatedVm.onVideoSelected(Uri.parse("content://media/video/11"))
+        gatedVm.startConversion()
+        assertEquals(ScreenStage.RESULT, gatedVm.uiState.value.stage)
+
+        gatedVm.saveToGallery()
+        assertTrue(gatedVm.uiState.value.isSaving)
+
+        gatedVm.clearVideo()
+        gate.complete(Unit)
+
+        assertEquals(ScreenStage.HOME, gatedVm.uiState.value.stage)
+        assertNull(gatedVm.uiState.value.savedUri)
+        assertNull(gatedVm.uiState.value.result)
+    }
+
+    @Test
     fun cancelConversion_returnsToEditorCleanly() = runTest {
         val gate = CompletableDeferred<Unit>()
         videoConverter.gate = gate

@@ -44,9 +44,12 @@ class MainViewModel(
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private var activeJob: Job? = null
+    private var saveJob: Job? = null
 
     fun onVideoSelected(uri: Uri) {
         activeJob?.cancel()
+        saveJob?.cancel()
+        saveJob = null
         activeJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -202,7 +205,8 @@ class MainViewModel(
         val result = _uiState.value.result ?: return
         if (_uiState.value.isSaving || _uiState.value.savedUri != null) return
 
-        viewModelScope.launch {
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
             try {
                 val savedUri = gallerySaver.save(result)
@@ -213,6 +217,8 @@ class MainViewModel(
                         snackbarMessage = "Saved to gallery (${result.format.displayName}).",
                     )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 _uiState.update {
                     it.copy(
@@ -238,6 +244,8 @@ class MainViewModel(
     fun clearVideo() {
         activeJob?.cancel()
         activeJob = null
+        saveJob?.cancel()
+        saveJob = null
         _uiState.update {
             MainUiState(
                 showAboutDialog = it.showAboutDialog,
@@ -278,11 +286,28 @@ class MainViewModel(
         val current = _uiState.value
         if (current.gplLicenseText != null && current.apacheLicenseText != null) return
         viewModelScope.launch {
-            val gpl = current.gplLicenseText ?: runCatching { gplLicenseLoader() }
-                .getOrDefault("GNU General Public License v3.0 (see LICENSE in source repository).")
-            val apache = current.apacheLicenseText ?: runCatching { apacheLicenseLoader() }
-                .getOrDefault("Apache License, Version 2.0 (see https://www.apache.org/licenses/LICENSE-2.0.txt).")
+            val gpl = current.gplLicenseText ?: loadLicenseOrDefault(
+                loader = gplLicenseLoader,
+                fallback = "GNU General Public License v3.0 (see LICENSE in source repository).",
+            )
+            val apache = current.apacheLicenseText ?: loadLicenseOrDefault(
+                loader = apacheLicenseLoader,
+                fallback = "Apache License, Version 2.0 (see https://www.apache.org/licenses/LICENSE-2.0.txt).",
+            )
             _uiState.update { it.copy(gplLicenseText = gpl, apacheLicenseText = apache) }
+        }
+    }
+
+    private suspend fun loadLicenseOrDefault(
+        loader: suspend () -> String,
+        fallback: String,
+    ): String {
+        return try {
+            loader()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            fallback
         }
     }
 
