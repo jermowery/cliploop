@@ -153,23 +153,32 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
         config: GifJobConfig,
         encoder: GifEncoder,
     ) = coroutineScope {
-        val workers = workerCount.coerceAtMost(config.total)
+        val pixelCount = config.targetWidth.toLong() * config.targetHeight.toLong()
+        val maxWorkers = if (pixelCount > 2_500_000L) 4 else 6
+        val workers =
+            Runtime.getRuntime()
+                .availableProcessors()
+                .coerceIn(2, maxWorkers)
+                .coerceAtMost(config.total)
+        val yuvPool = YuvPlanePool(maxPooled = workers + 2)
         val rawFrames = Channel<ExtractedVideoFrame>(capacity = workers)
         val encodedFrames = Channel<EncodedGifFrame>(capacity = workers * 2)
         val activeWorkers = AtomicInteger(workers)
 
         launch {
             streamFramesToChannel(
-                metadata,
-                timestampsUs,
-                config.targetWidth,
-                config.targetHeight,
-                rawFrames,
+                metadata = metadata,
+                timestampsUs = timestampsUs,
+                targetWidth = config.targetWidth,
+                targetHeight = config.targetHeight,
+                rawFrames = rawFrames,
+                planePool = yuvPool,
+                emitDuplicatesAsMarkers = true,
             )
         }
         repeat(workers) {
             launch(Dispatchers.Default) {
-                runGifWorker(rawFrames, encodedFrames, activeWorkers, config)
+                runGifWorker(rawFrames, encodedFrames, activeWorkers, yuvPool, config)
             }
         }
         writeGifFramesInOrder(encodedFrames, encoder, config.total, config.onProgress)
@@ -179,22 +188,40 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
         rawFrames: Channel<ExtractedVideoFrame>,
         encodedFrames: Channel<EncodedGifFrame>,
         activeWorkers: AtomicInteger,
+        yuvPool: YuvPlanePool,
         config: GifJobConfig,
     ) {
-        val argbScratch = IntArray(config.targetWidth * config.targetHeight)
         val gifScratch = GifFrameScratch()
         try {
             for (frame in rawFrames) {
-                val argb = resolveArgb(frame, config.targetWidth, config.targetHeight, argbScratch)
                 val bytes =
-                    GifEncoder.encodeFrameBytes(
-                        argb = argb,
-                        width = config.targetWidth,
-                        height = config.targetHeight,
-                        delayMs = config.delayMs,
-                        dither = config.dither,
-                        scratch = gifScratch,
-                    )
+                    try {
+                        when {
+                            frame.isDuplicate ->
+                                GifEncoder.encodeDuplicateFrameBytes(config.delayMs)
+                            frame.yuv != null ->
+                                GifEncoder.encodeYuvFrameBytes(
+                                    planes = frame.yuv,
+                                    width = config.targetWidth,
+                                    height = config.targetHeight,
+                                    delayMs = config.delayMs,
+                                    dither = config.dither,
+                                    scratch = gifScratch,
+                                )
+
+                            else ->
+                                GifEncoder.encodeFrameBytes(
+                                    argb = checkNotNull(frame.fallbackArgb),
+                                    width = config.targetWidth,
+                                    height = config.targetHeight,
+                                    delayMs = config.delayMs,
+                                    dither = config.dither,
+                                    scratch = gifScratch,
+                                )
+                        }
+                    } finally {
+                        frame.yuv?.let { yuvPool.release(it) }
+                    }
                 encodedFrames.send(EncodedGifFrame(frame.index, bytes))
             }
         } finally {
@@ -362,6 +389,8 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
         targetWidth: Int,
         targetHeight: Int,
         rawFrames: Channel<ExtractedVideoFrame>,
+        planePool: YuvPlanePool? = null,
+        emitDuplicatesAsMarkers: Boolean = false,
     ) {
         var completed = false
         try {
@@ -372,6 +401,8 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
                 targetWidth = targetWidth,
                 targetHeight = targetHeight,
                 rotationDegrees = metadata.rotationDegrees,
+                planePool = planePool,
+                emitDuplicatesAsMarkers = emitDuplicatesAsMarkers,
             ) { frame ->
                 rawFrames.send(frame)
             }

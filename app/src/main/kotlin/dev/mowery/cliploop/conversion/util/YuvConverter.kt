@@ -43,20 +43,41 @@ class YuvOutputTarget(
 
 /**
  * Pure Kotlin ARGB <-> YUV 4:2:0 (planar I420 or semi-planar NV12/NV21) converter, scaler, and
- * rotator using integer fixed-point BT.601 / BT.709 math and row-buffered bulk transfers.
+ * rotator using integer fixed-point BT.601 / BT.709 math, branchless clamp LUTs, and row-buffered
+ * bulk transfers.
  */
 object YuvConverter {
 
-    private data class YuvCoefficients(
-        val yScale: Int,
-        val yBias: Int,
+    internal const val CLAMP_OFFSET = 384
+    internal const val CLAMP_BIAS_SHIFTED = 128 + (CLAMP_OFFSET shl 8)
+    private const val CLAMP_TABLE_SIZE = 1024
+
+    private val Y_LUT_LIMITED =
+        IntArray(256) { y ->
+            val adj = y - 16
+            if (adj <= 0) 0 else adj * 298
+        }
+    private val Y_LUT_FULL = IntArray(256) { y -> y * 256 }
+
+    internal val CLAMP_U8 = IntArray(CLAMP_TABLE_SIZE) { i -> (i - CLAMP_OFFSET).coerceIn(0, 255) }
+    private val CLAMP_ARGB_R =
+        IntArray(CLAMP_TABLE_SIZE) { i -> (0xFF shl 24) or (CLAMP_U8[i] shl 16) }
+    private val CLAMP_ARGB_G = IntArray(CLAMP_TABLE_SIZE) { i -> CLAMP_U8[i] shl 8 }
+    private val CLAMP_ARGB_B = IntArray(CLAMP_TABLE_SIZE) { i -> CLAMP_U8[i] }
+
+    internal val CLAMP_5R = IntArray(CLAMP_TABLE_SIZE) { i -> (CLAMP_U8[i] ushr 3) shl 10 }
+    internal val CLAMP_5G = IntArray(CLAMP_TABLE_SIZE) { i -> (CLAMP_U8[i] ushr 3) shl 5 }
+    internal val CLAMP_5B = IntArray(CLAMP_TABLE_SIZE) { i -> CLAMP_U8[i] ushr 3 }
+
+    internal class YuvCoefficients(
+        val yLut: IntArray,
         val rV: Int,
         val gU: Int,
         val gV: Int,
         val bU: Int,
     )
 
-    private data class CoordMapping(
+    internal data class CoordMapping(
         val transposed: Boolean,
         val rowAxis: IntArray,
         val colAxis: IntArray,
@@ -122,8 +143,13 @@ object YuvConverter {
             "Output ARGB buffer too small for ${targetWidth}x$targetHeight"
         }
 
-        val mapping = buildCoordMapping(planes.geometry, targetWidth, targetHeight)
         val coeffs = coefficientsFor(planes.colorSpec)
+        if (canUseFast2x2(planes.geometry, targetWidth, targetHeight)) {
+            yuv420ToArgbFast2x2(planes, coeffs, targetWidth, targetHeight, outArgb)
+            return
+        }
+
+        val mapping = buildCoordMapping(planes.geometry, targetWidth, targetHeight)
         for (dy in 0 until targetHeight) {
             if (!mapping.transposed) {
                 convertYuvRowDirect(planes, mapping, coeffs, dy, targetWidth, outArgb)
@@ -209,6 +235,66 @@ object YuvConverter {
         }
     }
 
+    private fun yuv420ToArgbFast2x2(
+        planes: Yuv420Planes,
+        coeffs: YuvCoefficients,
+        targetWidth: Int,
+        targetHeight: Int,
+        outArgb: IntArray,
+    ) {
+        val yData = planes.y
+        val uData = planes.u
+        val vData = planes.v
+        val yStride = planes.yRowStride
+        val uvStride = planes.uvRowStride
+        val uvPx = planes.uvPixelStride
+        val cropL = planes.geometry.cropLeft
+        val cropT = planes.geometry.cropTop
+        val yLut = coeffs.yLut
+        val rV = coeffs.rV
+        val gU = coeffs.gU
+        val gV = coeffs.gV
+        val bU = coeffs.bU
+        val cR = CLAMP_ARGB_R
+        val cG = CLAMP_ARGB_G
+        val cB = CLAMP_ARGB_B
+
+        for (dy in 0 until targetHeight step 2) {
+            val sy = cropT + dy
+            val yRow0 = sy * yStride + cropL
+            val yRow1 = yRow0 + yStride
+            var uvIdx = (sy ushr 1) * uvStride + (cropL ushr 1) * uvPx
+            val dst0 = dy * targetWidth
+            val dst1 = dst0 + targetWidth
+
+            for (dx in 0 until targetWidth step 2) {
+                val uAdj = (uData[uvIdx].toInt() and 0xFF) - 128
+                val vAdj = (vData[uvIdx].toInt() and 0xFF) - 128
+                uvIdx += uvPx
+
+                val rC = rV * vAdj + CLAMP_BIAS_SHIFTED
+                val gC = -gU * uAdj - gV * vAdj + CLAMP_BIAS_SHIFTED
+                val bC = bU * uAdj + CLAMP_BIAS_SHIFTED
+
+                val y00 = yLut[yData[yRow0 + dx].toInt() and 0xFF]
+                outArgb[dst0 + dx] =
+                    cR[(y00 + rC) shr 8] or cG[(y00 + gC) shr 8] or cB[(y00 + bC) shr 8]
+
+                val y01 = yLut[yData[yRow0 + dx + 1].toInt() and 0xFF]
+                outArgb[dst0 + dx + 1] =
+                    cR[(y01 + rC) shr 8] or cG[(y01 + gC) shr 8] or cB[(y01 + bC) shr 8]
+
+                val y10 = yLut[yData[yRow1 + dx].toInt() and 0xFF]
+                outArgb[dst1 + dx] =
+                    cR[(y10 + rC) shr 8] or cG[(y10 + gC) shr 8] or cB[(y10 + bC) shr 8]
+
+                val y11 = yLut[yData[yRow1 + dx + 1].toInt() and 0xFF]
+                outArgb[dst1 + dx + 1] =
+                    cR[(y11 + rC) shr 8] or cG[(y11 + gC) shr 8] or cB[(y11 + bC) shr 8]
+            }
+        }
+    }
+
     private fun convertYuvRowDirect(
         planes: Yuv420Planes,
         mapping: CoordMapping,
@@ -226,17 +312,25 @@ object YuvConverter {
         val yData = planes.y
         val uData = planes.u
         val vData = planes.v
+        val yLut = coeffs.yLut
+        val rV = coeffs.rV
+        val gU = coeffs.gU
+        val gV = coeffs.gV
+        val bU = coeffs.bU
+        val cR = CLAMP_ARGB_R
+        val cG = CLAMP_ARGB_G
+        val cB = CLAMP_ARGB_B
 
         for (dx in 0 until targetWidth) {
             val sx = colAxis[dx]
             val uvOffset = uvBase + (sx shr 1) * uvPx
+            val yTerm = yLut[yData[yBase + sx].toInt() and 0xFF]
+            val uAdj = (uData[uvOffset].toInt() and 0xFF) - 128
+            val vAdj = (vData[uvOffset].toInt() and 0xFF) - 128
             outArgb[dstRow + dx] =
-                yuvPixelToArgb(
-                    yByte = yData[yBase + sx].toInt() and 0xFF,
-                    uByte = uData[uvOffset].toInt() and 0xFF,
-                    vByte = vData[uvOffset].toInt() and 0xFF,
-                    coeffs = coeffs,
-                )
+                cR[(yTerm + rV * vAdj + CLAMP_BIAS_SHIFTED) shr 8] or
+                    cG[(yTerm - gU * uAdj - gV * vAdj + CLAMP_BIAS_SHIFTED) shr 8] or
+                    cB[(yTerm + bU * uAdj + CLAMP_BIAS_SHIFTED) shr 8]
         }
     }
 
@@ -257,34 +351,26 @@ object YuvConverter {
         val yData = planes.y
         val uData = planes.u
         val vData = planes.v
+        val yLut = coeffs.yLut
+        val rV = coeffs.rV
+        val gU = coeffs.gU
+        val gV = coeffs.gV
+        val bU = coeffs.bU
+        val cR = CLAMP_ARGB_R
+        val cG = CLAMP_ARGB_G
+        val cB = CLAMP_ARGB_B
 
         for (dx in 0 until targetWidth) {
             val sy = colAxis[dx]
             val uvOffset = (sy shr 1) * uvStride + uvColOffset
+            val yTerm = yLut[yData[sy * yStride + sx].toInt() and 0xFF]
+            val uAdj = (uData[uvOffset].toInt() and 0xFF) - 128
+            val vAdj = (vData[uvOffset].toInt() and 0xFF) - 128
             outArgb[dstRow + dx] =
-                yuvPixelToArgb(
-                    yByte = yData[sy * yStride + sx].toInt() and 0xFF,
-                    uByte = uData[uvOffset].toInt() and 0xFF,
-                    vByte = vData[uvOffset].toInt() and 0xFF,
-                    coeffs = coeffs,
-                )
+                cR[(yTerm + rV * vAdj + CLAMP_BIAS_SHIFTED) shr 8] or
+                    cG[(yTerm - gU * uAdj - gV * vAdj + CLAMP_BIAS_SHIFTED) shr 8] or
+                    cB[(yTerm + bU * uAdj + CLAMP_BIAS_SHIFTED) shr 8]
         }
-    }
-
-    private fun yuvPixelToArgb(
-        yByte: Int,
-        uByte: Int,
-        vByte: Int,
-        coeffs: YuvCoefficients,
-    ): Int {
-        val yAdj = yByte - coeffs.yBias
-        val yTerm = coeffs.yScale * (if (yAdj < 0) 0 else yAdj)
-        val uAdj = uByte - 128
-        val vAdj = vByte - 128
-        val r = clamp255((yTerm + coeffs.rV * vAdj + 128) shr 8)
-        val g = clamp255((yTerm - coeffs.gU * uAdj - coeffs.gV * vAdj + 128) shr 8)
-        val b = clamp255((yTerm + coeffs.bU * uAdj + 128) shr 8)
-        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     private fun copyYRow(
@@ -350,7 +436,19 @@ object YuvConverter {
         buffer.put(row, 0, length)
     }
 
-    private fun buildCoordMapping(
+    internal fun canUseFast2x2(
+        geometry: YuvGeometry,
+        targetWidth: Int,
+        targetHeight: Int,
+    ): Boolean {
+        val rot = ((geometry.rotationDegrees % 360) + 360) % 360
+        val evenAligned =
+            ((geometry.cropLeft or geometry.cropTop or targetWidth or targetHeight) and 1) == 0
+        val sameSize = geometry.cropWidth == targetWidth && geometry.cropHeight == targetHeight
+        return rot == 0 && evenAligned && sameSize
+    }
+
+    internal fun buildCoordMapping(
         geometry: YuvGeometry,
         targetWidth: Int,
         targetHeight: Int,
@@ -404,12 +502,15 @@ object YuvConverter {
         }
     }
 
-    private fun coefficientsFor(spec: YuvColorSpec): YuvCoefficients =
+    internal fun yLutFor(spec: YuvColorSpec): IntArray =
+        if (spec.isFullRange) Y_LUT_FULL else Y_LUT_LIMITED
+
+    internal fun coefficientsFor(spec: YuvColorSpec): YuvCoefficients =
         when {
-            spec.isBt709 && spec.isFullRange -> YuvCoefficients(256, 0, 403, 48, 120, 475)
-            spec.isBt709 -> YuvCoefficients(298, 16, 459, 55, 136, 541)
-            spec.isFullRange -> YuvCoefficients(256, 0, 359, 88, 183, 454)
-            else -> YuvCoefficients(298, 16, 409, 100, 208, 516)
+            spec.isBt709 && spec.isFullRange -> YuvCoefficients(Y_LUT_FULL, 403, 48, 120, 475)
+            spec.isBt709 -> YuvCoefficients(Y_LUT_LIMITED, 459, 55, 136, 541)
+            spec.isFullRange -> YuvCoefficients(Y_LUT_FULL, 359, 88, 183, 454)
+            else -> YuvCoefficients(Y_LUT_LIMITED, 409, 100, 208, 516)
         }
 
     private fun clamp255(value: Int): Int =

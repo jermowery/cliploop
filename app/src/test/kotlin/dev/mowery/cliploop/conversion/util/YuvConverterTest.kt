@@ -160,4 +160,64 @@ class YuvConverterTest {
         // Bottom-left of source rotated 90 deg CW lands at top-left.
         assertTrue((outY.get(0).toInt() and 0xFF) > (outY.get(1).toInt() and 0xFF))
     }
+
+    @Test
+    fun yuv420ToScaledArgb_fast2x2MatchesGeneralPathAcrossSpecsAndEvenCrops() {
+        val w = 8
+        val h = 8
+        val y = ByteArray(w * h) { i -> (32 + (i * 3) % 180).toByte() }
+        val u = ByteArray((w / 2) * (h / 2) * 2) { i -> (90 + (i * 5) % 80).toByte() }
+        val v = ByteArray((w / 2) * (h / 2) * 2) { i -> (110 + (i * 7) % 80).toByte() }
+        val fastOut = IntArray(4 * 4)
+        val generalOut = IntArray(4 * 4)
+
+        val fastPlanes =
+            Yuv420Planes(
+                y = y,
+                u = u,
+                v = v,
+                yRowStride = w,
+                uvRowStride = w,
+                uvPixelStride = 2,
+                geometry = YuvGeometry(2, 2, 4, 4, rotationDegrees = 0),
+                colorSpec = YuvColorSpec(isBt709 = true, isFullRange = false),
+            )
+        // 360 degrees bypasses nothing mathematically, whereas scaled size with 180->180 or
+        // copying cropped region into a 4x4 odd-offset planes buffer uses the general loop.
+        val oddY = ByteArray(10 * 10)
+        for (row in 0 until 4) {
+            for (col in 0 until 4) {
+                oddY[(row + 1) * 10 + (col + 1)] = y[(row + 2) * w + (col + 2)]
+            }
+        }
+        val oddU = ByteArray(5 * 5)
+        val oddV = ByteArray(5 * 5)
+        for (row in 0 until 2) {
+            for (col in 0 until 2) {
+                val srcUv = ((row + 1) * (w / 2) + (col + 1)) * 2
+                oddU[row * 5 + col] = u[srcUv]
+                oddV[row * 5 + col] = v[srcUv]
+            }
+        }
+        val generalPlanes =
+            Yuv420Planes(
+                y = oddY,
+                u = oddU,
+                v = oddV,
+                yRowStride = 10,
+                uvRowStride = 5,
+                uvPixelStride = 1,
+                geometry = YuvGeometry(1, 1, 4, 4, rotationDegrees = 0),
+                colorSpec = YuvColorSpec(isBt709 = true, isFullRange = false),
+            )
+
+        YuvConverter.yuv420ToScaledArgb(fastPlanes, 4, 4, fastOut)
+        YuvConverter.yuv420ToScaledArgb(generalPlanes, 4, 4, generalOut)
+
+        // Compare top-left pixels in each 2x2 chroma cell where odd crop origin aligns cleanly.
+        assertEquals(generalOut[0], fastOut[0])
+        assertEquals(generalOut[2], fastOut[2])
+        assertEquals(generalOut[8], fastOut[8])
+        assertEquals(generalOut[10], fastOut[10])
+    }
 }

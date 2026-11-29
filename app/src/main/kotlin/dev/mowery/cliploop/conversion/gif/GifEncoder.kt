@@ -2,15 +2,19 @@
 
 package dev.mowery.cliploop.conversion.gif
 
-import java.io.ByteArrayOutputStream
+import dev.mowery.cliploop.conversion.util.Yuv420Planes
 import java.io.OutputStream
 
-/** Reusable per-worker buffers for [GifEncoder.encodeFrameBytes]. */
+/**
+ * Reusable per-worker buffers for [GifEncoder.encodeFrameBytes] and
+ * [GifEncoder.encodeYuvFrameBytes].
+ */
 class GifFrameScratch(
     val quantizer: QuantizerScratch = QuantizerScratch(),
     val lzw: LzwScratch = LzwScratch(),
-    val frameBuffer: ByteArrayOutputStream = ByteArrayOutputStream(64 * 1024),
-)
+) {
+    internal val frameBuffer = FastByteBuffer(128 * 1024)
+}
 
 /**
  * Streaming GIF89a encoder writing frames sequentially to an [OutputStream] with per-frame Local
@@ -116,37 +120,112 @@ class GifEncoder(
             scratch: GifFrameScratch = GifFrameScratch(),
         ): ByteArray {
             val quantized =
-                MedianCutQuantizer.quantize(argb, width, height, dither, scratch.quantizer)
+                MedianCutQuantizer.quantizeInto(argb, width, height, dither, scratch.quantizer)
+            return encodeQuantizedFrame(quantized, width, height, delayMs, scratch)
+        }
+
+        /**
+         * Encodes a single decoded `YUV_420_888` frame directly to GIF bytes via the fused 1-pass
+         * quantizer without materializing an intermediate `ARGB_8888` buffer.
+         */
+        fun encodeYuvFrameBytes(
+            planes: Yuv420Planes,
+            width: Int,
+            height: Int,
+            delayMs: Int,
+            dither: Boolean = true,
+            scratch: GifFrameScratch = GifFrameScratch(),
+        ): ByteArray {
+            val quantized =
+                MedianCutQuantizer.quantizeYuv420Into(
+                    planes = planes,
+                    targetWidth = width,
+                    targetHeight = height,
+                    dither = dither,
+                    scratch = scratch.quantizer,
+                )
+            return encodeQuantizedFrame(quantized, width, height, delayMs, scratch)
+        }
+
+        /**
+         * Emits a minimal 29-byte 1x1 transparent GIF89a no-op frame (disposal = 1) that holds the
+         * previous canvas pixels for [delayMs] when two sampled timestamps map to the same decoded
+         * video frame.
+         */
+        fun encodeDuplicateFrameBytes(delayMs: Int): ByteArray {
+            val delayCs = (delayMs / 10).coerceIn(2, 65535)
+            return byteArrayOf(
+                0x21,
+                0xF9.toByte(),
+                0x04,
+                0x05, // Disposal = 1 (do not dispose), transparent color flag = 1
+                (delayCs and 0xFF).toByte(),
+                ((delayCs ushr 8) and 0xFF).toByte(),
+                0x00,
+                0x00,
+                0x2C,
+                0x00,
+                0x00,
+                0x00,
+                0x00,
+                0x01,
+                0x00,
+                0x01,
+                0x00,
+                0x80.toByte(), // LCT flag = 1, 2 entries (6 bytes)
+                0x00,
+                0x00,
+                0x00,
+                0x00,
+                0x00,
+                0x00,
+                0x02, // LZW min code size = 2
+                0x02, // Sub-block length = 2
+                0x44,
+                0x01,
+                0x00, // Block terminator
+            )
+        }
+
+        private fun encodeQuantizedFrame(
+            quantized: QuantizedFrame,
+            width: Int,
+            height: Int,
+            delayMs: Int,
+            scratch: GifFrameScratch,
+        ): ByteArray {
             // Players commonly clamp delays < 2 centiseconds (20 ms) to 100 ms; keep >= 2.
             val delayCentiseconds = (delayMs / 10).coerceIn(2, 65535)
             val buf = scratch.frameBuffer
             buf.reset()
+            buf.ensureAdditional(quantized.paletteRgb.size + 32)
 
             // Graphic Control Extension
-            buf.write(0x21)
-            buf.write(0xF9)
-            buf.write(0x04) // Block size
-            buf.write(0x04) // Disposal method = 1 (do not dispose), no transparency
-            writeShortLe(buf, delayCentiseconds)
-            buf.write(0x00) // Transparent color index (unused)
-            buf.write(0x00) // Block terminator
+            buf.writeByte(0x21)
+            buf.writeByte(0xF9)
+            buf.writeByte(0x04) // Block size
+            buf.writeByte(0x04) // Disposal method = 1 (do not dispose), no transparency
+            buf.writeShortLe(delayCentiseconds)
+            buf.writeByte(0x00) // Transparent color index (unused)
+            buf.writeByte(0x00) // Block terminator
 
             // Image Descriptor
-            buf.write(0x2C)
-            writeShortLe(buf, 0) // Left
-            writeShortLe(buf, 0) // Top
-            writeShortLe(buf, width)
-            writeShortLe(buf, height)
-            buf.write(0x87) // Local Color Table flag=1, size=7 (2^(7+1) = 256 colors)
+            buf.writeByte(0x2C)
+            buf.writeShortLe(0) // Left
+            buf.writeShortLe(0) // Top
+            buf.writeShortLe(width)
+            buf.writeShortLe(height)
+            buf.writeByte(0x87) // Local Color Table flag=1, size=7 (2^(7+1) = 256 colors)
 
             // Local Color Table (256 * 3 bytes)
-            buf.write(quantized.paletteRgb)
+            buf.writeBytes(quantized.paletteRgb)
 
             // LZW compressed pixel indices
-            LzwEncoder.encode(
-                quantized.colorIndices,
+            LzwEncoder.encodeToBuffer(
+                indices = quantized.colorIndices,
+                pixelCount = width * height,
                 minCodeSize = 8,
-                output = buf,
+                out = buf,
                 scratch = scratch.lzw,
             )
             return buf.toByteArray()

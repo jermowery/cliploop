@@ -2,6 +2,9 @@
 
 package dev.mowery.cliploop.conversion.gif
 
+import dev.mowery.cliploop.conversion.util.Yuv420Planes
+import dev.mowery.cliploop.conversion.util.YuvColorSpec
+import dev.mowery.cliploop.conversion.util.YuvGeometry
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
@@ -113,6 +116,65 @@ class GifEncoderTest {
                 reader.input = stream
                 assertEquals(2, reader.getNumImages(true))
                 assertEquals(0xCC3311, reader.read(0).getRGB(4, 4) and 0x00FFFFFF)
+            }
+        } finally {
+            reader.dispose()
+        }
+    }
+
+    @Test
+    fun encodeYuvFrameBytesAndDuplicateFrame_decodeCleanlyWithImageIO() {
+        val width = 32
+        val height = 24
+        val y = ByteArray(width * height) { i -> (32 + ((i % width) * 180) / width).toByte() }
+        val u = ByteArray((width / 2) * (height / 2)) { 100.toByte() }
+        val v = ByteArray((width / 2) * (height / 2)) { 160.toByte() }
+        val planes0 =
+            Yuv420Planes(
+                y = y,
+                u = u,
+                v = v,
+                yRowStride = width,
+                uvRowStride = width / 2,
+                uvPixelStride = 1,
+                geometry = YuvGeometry(0, 0, width, height, rotationDegrees = 0),
+                colorSpec = YuvColorSpec(isBt709 = false, isFullRange = false),
+            )
+        val rotY = ByteArray(24 * 32) { 180.toByte() }
+        val rotU = ByteArray(12 * 16) { 128.toByte() }
+        val rotV = ByteArray(12 * 16) { 128.toByte() }
+        val planes2 =
+            Yuv420Planes(
+                y = rotY,
+                u = rotU,
+                v = rotV,
+                yRowStride = 24,
+                uvRowStride = 12,
+                uvPixelStride = 1,
+                geometry = YuvGeometry(0, 0, 24, 32, rotationDegrees = 90),
+            )
+
+        val scratch = GifFrameScratch()
+        val f0 = GifEncoder.encodeYuvFrameBytes(planes0, width, height, 80, true, scratch)
+        val f1 = GifEncoder.encodeDuplicateFrameBytes(delayMs = 80)
+        val f2 = GifEncoder.encodeYuvFrameBytes(planes2, width, height, 80, false, scratch)
+
+        assertEquals(29, f1.size)
+        val out = ByteArrayOutputStream()
+        GifEncoder(out, width, height, loopCount = 0).use { encoder ->
+            encoder.writeEncodedFrame(f0)
+            encoder.writeEncodedFrame(f1)
+            encoder.writeEncodedFrame(f2)
+        }
+
+        val reader = ImageIO.getImageReadersByFormatName("gif").next()
+        try {
+            ImageIO.createImageInputStream(ByteArrayInputStream(out.toByteArray())).use { stream ->
+                reader.input = stream
+                assertEquals(3, reader.getNumImages(true))
+                assertEquals(width, reader.read(0).width)
+                assertEquals(1, reader.read(1).width)
+                assertEquals(width, reader.read(2).width)
             }
         } finally {
             reader.dispose()

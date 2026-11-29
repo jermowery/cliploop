@@ -2,9 +2,11 @@
 
 package dev.mowery.cliploop.conversion.gif
 
+import dev.mowery.cliploop.conversion.util.Yuv420Planes
+import dev.mowery.cliploop.conversion.util.YuvConverter
 import kotlin.math.roundToInt
 
-/** Result of quantizing an ARGB frame to a 256-color RGB palette. */
+/** Result of quantizing a frame to a 256-color RGB palette. */
 class QuantizedFrame(
     val paletteRgb: ByteArray,
     val colorIndices: ByteArray,
@@ -16,9 +18,10 @@ class QuantizedFrame(
  */
 class QuantizerScratch {
     internal val counts = IntArray(LUT_SIZE)
-    internal val sumR = LongArray(LUT_SIZE)
-    internal val sumG = LongArray(LUT_SIZE)
-    internal val sumB = LongArray(LUT_SIZE)
+    internal val sumR = IntArray(LUT_SIZE)
+    internal val sumG = IntArray(LUT_SIZE)
+    internal val sumB = IntArray(LUT_SIZE)
+    internal val touchedKeys = IntArray(LUT_SIZE)
 
     internal val entryR = IntArray(LUT_SIZE)
     internal val entryG = IntArray(LUT_SIZE)
@@ -28,11 +31,12 @@ class QuantizerScratch {
     internal val orderScratch = IntArray(LUT_SIZE)
     internal val bucketCounts = IntArray(256)
 
-    internal val lutCache = IntArray(LUT_SIZE)
+    internal val lutCache = ShortArray(LUT_SIZE)
 
     // Exact 256-color fast path primitive open-addressing table (power-of-two size 512).
     internal val exactKeys = IntArray(EXACT_TABLE_SIZE)
     internal val exactVals = IntArray(EXACT_TABLE_SIZE)
+    internal val exactRgb = IntArray(256)
 
     internal val boxStart = IntArray(256)
     internal val boxEnd = IntArray(256)
@@ -44,27 +48,13 @@ class QuantizerScratch {
     internal val palB = IntArray(256)
     internal val palSum = IntArray(256)
 
-    internal var errCurR = IntArray(0)
-    internal var errCurG = IntArray(0)
-    internal var errCurB = IntArray(0)
-    internal var errNextR = IntArray(0)
-    internal var errNextG = IntArray(0)
-    internal var errNextB = IntArray(0)
+    internal var reusableIndices = ByteArray(0)
 
-    internal fun ensureErrorWidth(width: Int) {
-        val needed = width + 2
-        if (errCurR.size < needed) {
-            errCurR = IntArray(needed)
-            errCurG = IntArray(needed)
-            errCurB = IntArray(needed)
-            errNextR = IntArray(needed)
-            errNextG = IntArray(needed)
-            errNextB = IntArray(needed)
-        } else {
-            errCurR.fill(0, 0, needed)
-            errCurG.fill(0, 0, needed)
-            errCurB.fill(0, 0, needed)
+    internal fun ensureIndices(pixelCount: Int): ByteArray {
+        if (reusableIndices.size < pixelCount) {
+            reusableIndices = ByteArray(pixelCount)
         }
+        return reusableIndices
     }
 
     internal companion object {
@@ -74,8 +64,9 @@ class QuantizerScratch {
 }
 
 /**
- * Pure Kotlin Median Cut color quantizer with primitive O(N) counting sort, Cauchy-Schwarz palette
- * search pruning, 5-5-5 RGB lookup cache, and branchless fixed-point Floyd-Steinberg dithering.
+ * Pure Kotlin Median Cut color quantizer with subsampled zero-clear histogramming, O(N) counting
+ * sort, Cauchy-Schwarz palette search pruning, 5-5-5 RGB lookup cache, ordered 4x4 Bayer dithering,
+ * and a fused 1-pass YUV 4:2:0 quantizer.
  */
 object MedianCutQuantizer {
 
@@ -83,6 +74,10 @@ object MedianCutQuantizer {
     private const val AXIS_R = 0
     private const val AXIS_G = 1
     private const val AXIS_B = 2
+    internal const val TARGET_HISTOGRAM_SAMPLES = 65_536
+    private const val EXACT_HASH_MULT = 0x9E3779B1.toInt()
+
+    internal val BAYER_4X4 = intArrayOf(-8, 0, -6, 2, 4, -4, 6, -2, -5, 3, -7, 1, 7, -1, 5, -3)
 
     /** Quantizes [argb] (`width * height` pixels) into a 256-entry RGB palette and byte indices. */
     fun quantize(
@@ -102,6 +97,78 @@ object MedianCutQuantizer {
         height: Int,
         dither: Boolean,
         scratch: QuantizerScratch,
+    ): QuantizedFrame = quantizeInternal(argb, width, height, dither, scratch, reuseIndices = false)
+
+    /**
+     * Quantizes [planes] directly from `YUV_420_888` to a 256-entry palette and byte indices,
+     * returning a right-sized [ByteArray] safe for standalone callers.
+     */
+    fun quantizeYuv420(
+        planes: Yuv420Planes,
+        targetWidth: Int,
+        targetHeight: Int,
+        dither: Boolean,
+        scratch: QuantizerScratch = QuantizerScratch(),
+    ): QuantizedFrame {
+        val frame = quantizeYuv420Into(planes, targetWidth, targetHeight, dither, scratch)
+        val pixelCount = targetWidth * targetHeight
+        return if (frame.colorIndices.size == pixelCount) {
+            frame
+        } else {
+            QuantizedFrame(frame.paletteRgb, frame.colorIndices.copyOf(pixelCount))
+        }
+    }
+
+    /**
+     * Internal [GifEncoder] entry point that writes indices into [QuantizerScratch.reusableIndices]
+     * (caller must treat [width * height] as valid length).
+     */
+    internal fun quantizeInto(
+        argb: IntArray,
+        width: Int,
+        height: Int,
+        dither: Boolean,
+        scratch: QuantizerScratch,
+    ): QuantizedFrame = quantizeInternal(argb, width, height, dither, scratch, reuseIndices = true)
+
+    /**
+     * Fused 1-pass `YUV_420_888` quantizer writing indices into [QuantizerScratch.reusableIndices]
+     * without allocating an intermediate `ARGB_8888` frame.
+     */
+    internal fun quantizeYuv420Into(
+        planes: Yuv420Planes,
+        targetWidth: Int,
+        targetHeight: Int,
+        dither: Boolean,
+        scratch: QuantizerScratch,
+    ): QuantizedFrame {
+        require(targetWidth > 0 && targetHeight > 0) {
+            "Dimensions must be positive: ${targetWidth}x$targetHeight"
+        }
+        val totalPixels = targetWidth.toLong() * targetHeight.toLong()
+        require(totalPixels <= Int.MAX_VALUE.toLong()) {
+            "Frame too large: ${targetWidth}x$targetHeight"
+        }
+
+        val entryCount =
+            YuvQuantizer.buildYuvColorEntries(planes, targetWidth, targetHeight, scratch)
+        val boxCount = splitIntoBoxes(entryCount, scratch)
+        val palette = ByteArray(PALETTE_COLORS * 3)
+        populateAndSortPalettes(boxCount, palette, scratch)
+
+        scratch.lutCache.fill(-1)
+        val indices = scratch.ensureIndices(totalPixels.toInt())
+        YuvQuantizer.mapYuvPixels(planes, targetWidth, targetHeight, dither, boxCount, scratch)
+        return QuantizedFrame(palette, indices)
+    }
+
+    private fun quantizeInternal(
+        argb: IntArray,
+        width: Int,
+        height: Int,
+        dither: Boolean,
+        scratch: QuantizerScratch,
+        reuseIndices: Boolean,
     ): QuantizedFrame {
         require(width > 0 && height > 0) { "Dimensions must be positive: ${width}x$height" }
         val totalPixels = width.toLong() * height.toLong()
@@ -109,16 +176,22 @@ object MedianCutQuantizer {
         val pixelCount = totalPixels.toInt()
         require(argb.size >= pixelCount) { "ARGB array too small: ${argb.size} < $pixelCount" }
 
-        tryQuantizeExact(argb, pixelCount, scratch)?.let {
+        tryQuantizeExact(argb, pixelCount, scratch, reuseIndices)?.let {
             return it
         }
 
-        val entryCount = buildColorEntries(argb, pixelCount, scratch)
+        val entryCount = buildArgbColorEntries(argb, pixelCount, scratch)
         val boxCount = splitIntoBoxes(entryCount, scratch)
         val palette = ByteArray(PALETTE_COLORS * 3)
         populateAndSortPalettes(boxCount, palette, scratch)
 
-        val indices = quantizePixels(argb, width, height, dither, boxCount, scratch)
+        scratch.lutCache.fill(-1)
+        val indices = if (reuseIndices) scratch.ensureIndices(pixelCount) else ByteArray(pixelCount)
+        if (!dither) {
+            quantizeFlatArgb(argb, pixelCount, boxCount, scratch, indices)
+        } else {
+            ditherBayerArgb(argb, width, height, boxCount, scratch, indices)
+        }
         return QuantizedFrame(palette, indices)
     }
 
@@ -126,17 +199,18 @@ object MedianCutQuantizer {
         argb: IntArray,
         pixelCount: Int,
         scratch: QuantizerScratch,
+        reuseIndices: Boolean,
     ): QuantizedFrame? {
         val keys = scratch.exactKeys
         val vals = scratch.exactVals
+        val rgbColors = scratch.exactRgb
         keys.fill(-1)
         val mask = QuantizerScratch.EXACT_TABLE_SIZE - 1
         var distinct = 0
-        val palette = ByteArray(PALETTE_COLORS * 3)
 
         for (i in 0 until pixelCount) {
             val rgb = argb[i] and 0x00FFFFFF
-            var slot = ((rgb * 2654435761L).toInt() ushr 23) and mask
+            var slot = ((rgb * EXACT_HASH_MULT) ushr 23) and mask
             while (keys[slot] != -1 && keys[slot] != rgb) {
                 slot = (slot + 1) and mask
             }
@@ -144,17 +218,22 @@ object MedianCutQuantizer {
                 if (distinct >= PALETTE_COLORS) return null
                 keys[slot] = rgb
                 vals[slot] = distinct
-                palette[distinct * 3] = ((rgb ushr 16) and 0xFF).toByte()
-                palette[distinct * 3 + 1] = ((rgb ushr 8) and 0xFF).toByte()
-                palette[distinct * 3 + 2] = (rgb and 0xFF).toByte()
+                rgbColors[distinct] = rgb
                 distinct++
             }
         }
 
-        val indices = ByteArray(pixelCount)
+        val palette = ByteArray(PALETTE_COLORS * 3)
+        for (i in 0 until distinct) {
+            val rgb = rgbColors[i]
+            palette[i * 3] = ((rgb ushr 16) and 0xFF).toByte()
+            palette[i * 3 + 1] = ((rgb ushr 8) and 0xFF).toByte()
+            palette[i * 3 + 2] = (rgb and 0xFF).toByte()
+        }
+        val indices = if (reuseIndices) scratch.ensureIndices(pixelCount) else ByteArray(pixelCount)
         for (i in 0 until pixelCount) {
             val rgb = argb[i] and 0x00FFFFFF
-            var slot = ((rgb * 2654435761L).toInt() ushr 23) and mask
+            var slot = ((rgb * EXACT_HASH_MULT) ushr 23) and mask
             while (keys[slot] != rgb) {
                 slot = (slot + 1) and mask
             }
@@ -163,43 +242,71 @@ object MedianCutQuantizer {
         return QuantizedFrame(palette, indices)
     }
 
-    private fun buildColorEntries(
+    private fun buildArgbColorEntries(
         argb: IntArray,
         pixelCount: Int,
         scratch: QuantizerScratch,
     ): Int {
-        val counts = scratch.counts
-        val sumR = scratch.sumR
-        val sumG = scratch.sumG
-        val sumB = scratch.sumB
-        counts.fill(0)
-        sumR.fill(0L)
-        sumG.fill(0L)
-        sumB.fill(0L)
-
-        for (i in 0 until pixelCount) {
+        val step =
+            if (pixelCount > TARGET_HISTOGRAM_SAMPLES) {
+                (pixelCount / TARGET_HISTOGRAM_SAMPLES) or 1
+            } else {
+                1
+            }
+        var touched = 0
+        var i = 0
+        while (i < pixelCount) {
             val pixel = argb[i]
             val r = (pixel ushr 16) and 0xFF
             val g = (pixel ushr 8) and 0xFF
             val b = pixel and 0xFF
-            val key = ((r ushr 3) shl 10) or ((g ushr 3) shl 5) or (b ushr 3)
-            counts[key]++
-            sumR[key] += r.toLong()
-            sumG[key] += g.toLong()
-            sumB[key] += b.toLong()
+            touched = accumulateColor(r, g, b, touched, scratch)
+            i += step
         }
+        return compactHistogram(touched, scratch)
+    }
 
+    internal fun accumulateColor(
+        r: Int,
+        g: Int,
+        b: Int,
+        touched: Int,
+        scratch: QuantizerScratch,
+    ): Int {
+        val key = ((r ushr 3) shl 10) or ((g ushr 3) shl 5) or (b ushr 3)
+        var nextTouched = touched
+        if (scratch.counts[key] == 0) {
+            scratch.touchedKeys[nextTouched++] = key
+            scratch.counts[key] = 1
+            scratch.sumR[key] = r
+            scratch.sumG[key] = g
+            scratch.sumB[key] = b
+        } else {
+            scratch.counts[key]++
+            scratch.sumR[key] += r
+            scratch.sumG[key] += g
+            scratch.sumB[key] += b
+        }
+        return nextTouched
+    }
+
+    internal fun compactHistogram(
+        touchedCount: Int,
+        scratch: QuantizerScratch,
+    ): Int {
+        val counts = scratch.counts
+        val touchedKeys = scratch.touchedKeys
         var n = 0
-        for (key in 0 until QuantizerScratch.LUT_SIZE) {
+        for (t in 0 until touchedCount) {
+            val key = touchedKeys[t]
             val c = counts[key]
-            if (c > 0) {
-                scratch.entryR[n] = (sumR[key] / c).toInt()
-                scratch.entryG[n] = (sumG[key] / c).toInt()
-                scratch.entryB[n] = (sumB[key] / c).toInt()
-                scratch.entryCount[n] = c
-                scratch.order[n] = n
-                n++
-            }
+            counts[key] = 0
+            scratch.entryR[n] = scratch.sumR[key] / c
+            scratch.entryG[n] = scratch.sumG[key] / c
+            scratch.entryB[n] = scratch.sumB[key] / c
+            scratch.entryCount[n] = c
+            scratch.order[n] = n
+            n++
         }
         return n
     }
@@ -405,26 +512,7 @@ object MedianCutQuantizer {
         }
     }
 
-    private fun quantizePixels(
-        argb: IntArray,
-        width: Int,
-        height: Int,
-        dither: Boolean,
-        paletteCount: Int,
-        scratch: QuantizerScratch,
-    ): ByteArray {
-        val pixelCount = width * height
-        scratch.lutCache.fill(-1)
-        val indices = ByteArray(pixelCount)
-        if (!dither) {
-            quantizeFlat(argb, pixelCount, paletteCount, scratch, indices)
-        } else {
-            ditherFloydSteinberg(argb, width, height, paletteCount, scratch, indices)
-        }
-        return indices
-    }
-
-    private fun quantizeFlat(
+    private fun quantizeFlatArgb(
         argb: IntArray,
         pixelCount: Int,
         paletteCount: Int,
@@ -434,20 +522,19 @@ object MedianCutQuantizer {
         val lutCache = scratch.lutCache
         for (i in 0 until pixelCount) {
             val pixel = argb[i]
-            val r = (pixel ushr 16) and 0xFF
-            val g = (pixel ushr 8) and 0xFF
-            val b = pixel and 0xFF
-            val key = ((r ushr 3) shl 10) or ((g ushr 3) shl 5) or (b ushr 3)
-            var cached = lutCache[key]
-            if (cached < 0) {
-                cached = findNearest(r, g, b, paletteCount, scratch)
-                lutCache[key] = cached
+            val key =
+                (((pixel ushr 19) and 0x1F) shl 10) or
+                    (((pixel ushr 11) and 0x1F) shl 5) or
+                    ((pixel ushr 3) and 0x1F)
+            var idx = lutCache[key].toInt()
+            if (idx < 0) {
+                idx = cacheNearest555(key, paletteCount, scratch)
             }
-            outIndices[i] = cached.toByte()
+            outIndices[i] = idx.toByte()
         }
     }
 
-    private fun ditherFloydSteinberg(
+    private fun ditherBayerArgb(
         argb: IntArray,
         width: Int,
         height: Int,
@@ -455,75 +542,57 @@ object MedianCutQuantizer {
         scratch: QuantizerScratch,
         outIndices: ByteArray,
     ) {
-        scratch.ensureErrorWidth(width)
-        val clearLen = width + 2
+        val c5R = YuvConverter.CLAMP_5R
+        val c5G = YuvConverter.CLAMP_5G
+        val c5B = YuvConverter.CLAMP_5B
+        val lutCache = scratch.lutCache
+        val bayer = BAYER_4X4
+        val bias = YuvConverter.CLAMP_OFFSET
+
         for (y in 0 until height) {
-            scratch.errNextR.fill(0, 0, clearLen)
-            scratch.errNextG.fill(0, 0, clearLen)
-            scratch.errNextB.fill(0, 0, clearLen)
-            ditherRow(argb, y * width, width, paletteCount, scratch, outIndices)
-            val tmpR = scratch.errCurR
-            scratch.errCurR = scratch.errNextR
-            scratch.errNextR = tmpR
-            val tmpG = scratch.errCurG
-            scratch.errCurG = scratch.errNextG
-            scratch.errNextG = tmpG
-            val tmpB = scratch.errCurB
-            scratch.errCurB = scratch.errNextB
-            scratch.errNextB = tmpB
+            val rowOff = y * width
+            val bRow = (y and 3) shl 2
+            var x = 0
+            while (x + 3 < width) {
+                for (dx in 0..3) {
+                    val pixel = argb[rowOff + x + dx]
+                    val off = bayer[bRow + dx] + bias
+                    val key =
+                        c5R[((pixel ushr 16) and 0xFF) + off] or
+                            c5G[((pixel ushr 8) and 0xFF) + off] or
+                            c5B[(pixel and 0xFF) + off]
+                    var idx = lutCache[key].toInt()
+                    if (idx < 0) idx = cacheNearest555(key, paletteCount, scratch)
+                    outIndices[rowOff + x + dx] = idx.toByte()
+                }
+                x += 4
+            }
+            while (x < width) {
+                val pixel = argb[rowOff + x]
+                val off = bayer[bRow + (x and 3)] + bias
+                val key =
+                    c5R[((pixel ushr 16) and 0xFF) + off] or
+                        c5G[((pixel ushr 8) and 0xFF) + off] or
+                        c5B[(pixel and 0xFF) + off]
+                var idx = lutCache[key].toInt()
+                if (idx < 0) idx = cacheNearest555(key, paletteCount, scratch)
+                outIndices[rowOff + x] = idx.toByte()
+                x++
+            }
         }
     }
 
-    private fun ditherRow(
-        argb: IntArray,
-        rowOffset: Int,
-        width: Int,
+    internal fun cacheNearest555(
+        key: Int,
         paletteCount: Int,
         scratch: QuantizerScratch,
-        outIndices: ByteArray,
-    ) {
-        val palR = scratch.palR
-        val palG = scratch.palG
-        val palB = scratch.palB
-        val lutCache = scratch.lutCache
-        val curErrR = scratch.errCurR
-        val curErrG = scratch.errCurG
-        val curErrB = scratch.errCurB
-        val nextErrR = scratch.errNextR
-        val nextErrG = scratch.errNextG
-        val nextErrB = scratch.errNextB
-
-        for (x in 0 until width) {
-            val ex = x + 1
-            val pixel = argb[rowOffset + x]
-            val r = clamp255(((pixel ushr 16) and 0xFF) + ((curErrR[ex] + 8) shr 4))
-            val g = clamp255(((pixel ushr 8) and 0xFF) + ((curErrG[ex] + 8) shr 4))
-            val b = clamp255((pixel and 0xFF) + ((curErrB[ex] + 8) shr 4))
-
-            val key = ((r ushr 3) shl 10) or ((g ushr 3) shl 5) or (b ushr 3)
-            var idx = lutCache[key]
-            if (idx < 0) {
-                idx = findNearest(r, g, b, paletteCount, scratch)
-                lutCache[key] = idx
-            }
-            outIndices[rowOffset + x] = idx.toByte()
-
-            val errR = r - palR[idx]
-            val errG = g - palG[idx]
-            val errB = b - palB[idx]
-            curErrR[ex + 1] += errR * 7
-            curErrG[ex + 1] += errG * 7
-            curErrB[ex + 1] += errB * 7
-            nextErrR[ex - 1] += errR * 3
-            nextErrG[ex - 1] += errG * 3
-            nextErrB[ex - 1] += errB * 3
-            nextErrR[ex] += errR * 5
-            nextErrG[ex] += errG * 5
-            nextErrB[ex] += errB * 5
-            nextErrR[ex + 1] += errR
-            nextErrG[ex + 1] += errG
-            nextErrB[ex + 1] += errB
-        }
+    ): Int {
+        val r = ((key ushr 10) shl 3) + 4
+        val g = (((key ushr 5) and 31) shl 3) + 4
+        val b = ((key and 31) shl 3) + 4
+        val idx = findNearest(r, g, b, paletteCount, scratch)
+        scratch.lutCache[key] = idx.toShort()
+        return idx
     }
 
     /**
@@ -600,11 +669,4 @@ object MedianCutQuantizer {
         val db = b - scratch.palB[idx]
         return dr * dr + dg * dg + db * db
     }
-
-    private fun clamp255(value: Int): Int =
-        when {
-            value < 0 -> 0
-            value > 255 -> 255
-            else -> value
-        }
 }

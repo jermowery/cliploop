@@ -551,7 +551,7 @@ private fun FormatOptionsCard(
             when (settings.format) {
                 OutputFormat.GIF -> {
                     SwitchRow(
-                        title = "Floyd-Steinberg dithering",
+                        title = "Ordered dithering",
                         subtitle = "Reduces color banding on smooth gradients",
                         checked = settings.dither,
                         onCheckedChange = { onSettingsChange(settings.copy(dither = it)) },

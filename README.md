@@ -21,7 +21,7 @@ Licensed under **GNU GPL v3.0 or later (`GPL-3.0-or-later`)**.
 ## Features
 
 - **Three Output Formats (Pure Kotlin + Android Media APIs — Zero Native `.so` Blobs):**
-  - **Animated GIF:** Pure-Kotlin GIF89a encoder with Median Cut 256-color quantization, optional Floyd-Steinberg dithering, and `NETSCAPE2.0` looping.
+  - **Animated GIF:** Pure-Kotlin GIF89a encoder with Median Cut 256-color quantization, optional ordered Bayer dithering, and `NETSCAPE2.0` looping.
   - **Animated WebP:** Uses Android's built-in WebP frame encoder muxed via a pure-Kotlin RFC 9649 `VP8X`/`ANIM`/`ANMF` RIFF muxer (supports both lossy and lossless WebP).
   - **WebM:** Uses Android `MediaCodec` (`VP8` or `VP9`) + `MediaMuxer` (`MUXER_OUTPUT_WEBM`) with optional Vorbis/Opus audio.
 - **Two Easy Ways to Pick a Video:**

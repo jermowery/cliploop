@@ -23,15 +23,59 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /**
- * Decoded frame delivered to downstream encoders either as raw `YUV_420_888` planes (fast path) or
- * an `ARGB_8888` array (HDR / exotic codec fallback).
+ * Decoded frame delivered to downstream encoders either as raw `YUV_420_888` planes (fast path), an
+ * `ARGB_8888` array (HDR / exotic codec fallback), or a duplicate-frame marker when multiple target
+ * timestamps sample the same decoded video frame.
  */
 class ExtractedVideoFrame(
     val index: Int,
     val total: Int,
     val yuv: Yuv420Planes? = null,
     val fallbackArgb: IntArray? = null,
+    val isDuplicate: Boolean = false,
 )
+
+/**
+ * Thread-safe bounded pool of `YUV_420_888` plane backing arrays to eliminate multi-megabyte
+ * per-frame allocations during streaming GIF encoding.
+ */
+class YuvPlanePool(private val maxPooled: Int) {
+
+    internal class PlaneBuffers(
+        val y: ByteArray,
+        val u: ByteArray,
+        val v: ByteArray,
+    )
+
+    private val lock = Any()
+    private val pool = ArrayDeque<PlaneBuffers>(maxPooled.coerceAtLeast(0))
+
+    internal fun acquire(
+        yLen: Int,
+        uLen: Int,
+        vLen: Int,
+    ): PlaneBuffers {
+        val recycled =
+            synchronized(lock) {
+                if (pool.isEmpty()) null else pool.removeLast()
+            }
+        return PlaneBuffers(
+            y = if (recycled != null && recycled.y.size >= yLen) recycled.y else ByteArray(yLen),
+            u = if (recycled != null && recycled.u.size >= uLen) recycled.u else ByteArray(uLen),
+            v = if (recycled != null && recycled.v.size >= vLen) recycled.v else ByteArray(vLen),
+        )
+    }
+
+    /** Returns [planes]'s backing arrays to the pool for reuse by future decoded frames. */
+    fun release(planes: Yuv420Planes) {
+        if (maxPooled <= 0) return
+        synchronized(lock) {
+            if (pool.size < maxPooled) {
+                pool.addLast(PlaneBuffers(planes.y, planes.u, planes.v))
+            }
+        }
+    }
+}
 
 /**
  * Extracts video frames using single-pass streaming `MediaExtractor` + `MediaCodec` (`YUV_420_888`)
@@ -43,6 +87,8 @@ object VideoFrameExtractor {
     private class StreamingConfig(
         val rotationDegrees: Int,
         val timestampsUs: List<Long>,
+        val planePool: YuvPlanePool?,
+        val emitDuplicatesAsMarkers: Boolean,
         var isBt709: Boolean,
         var isFullRange: Boolean,
         var nextTargetIndex: Int = 0,
@@ -112,9 +158,18 @@ object VideoFrameExtractor {
         }
     }
 
+    private class StreamOptions(
+        val timestampsUs: List<Long>,
+        val rotationDegrees: Int,
+        val planePool: YuvPlanePool?,
+        val emitDuplicatesAsMarkers: Boolean,
+    )
+
     /**
      * Streams decoded `YUV_420_888` planes (or `fallbackArgb` if OS HDR/codec fallback is needed)
-     * in strict presentation timestamp order.
+     * in strict presentation timestamp order. When [emitDuplicatesAsMarkers] is true, subsequent
+     * target timestamps matching the same decoded frame are emitted with `isDuplicate = true`
+     * instead of aliasing the pooled [Yuv420Planes] instance.
      */
     suspend fun extractVideoFrames(
         context: Context,
@@ -123,27 +178,21 @@ object VideoFrameExtractor {
         targetWidth: Int,
         targetHeight: Int,
         rotationDegrees: Int = 0,
+        planePool: YuvPlanePool? = null,
+        emitDuplicatesAsMarkers: Boolean = false,
         onFrame: suspend (ExtractedVideoFrame) -> Unit,
     ) {
         require(timestampsUs.isNotEmpty()) { "At least one timestamp is required" }
         var emittedCount = 0
+        val options =
+            StreamOptions(
+                timestampsUs = timestampsUs,
+                rotationDegrees = rotationDegrees,
+                planePool = planePool,
+                emitDuplicatesAsMarkers = emitDuplicatesAsMarkers,
+            )
         val streamAttempt = runCatching {
-            emittedCount =
-                streamWithMediaCodec(
-                    context = context,
-                    uri = uri,
-                    timestampsUs = timestampsUs,
-                    rotationDegrees = rotationDegrees,
-                    onPlanes = { index, planes ->
-                        onFrame(
-                            ExtractedVideoFrame(
-                                index = index,
-                                total = timestampsUs.size,
-                                yuv = planes,
-                            )
-                        )
-                    },
-                )
+            emittedCount = streamWithMediaCodec(context, uri, options, onFrame)
         }
         streamAttempt.onFailure { err ->
             if (err is CancellationException) throw err
@@ -174,9 +223,8 @@ object VideoFrameExtractor {
     private suspend fun streamWithMediaCodec(
         context: Context,
         uri: Uri,
-        timestampsUs: List<Long>,
-        rotationDegrees: Int,
-        onPlanes: suspend (index: Int, planes: Yuv420Planes) -> Unit,
+        options: StreamOptions,
+        onFrame: suspend (ExtractedVideoFrame) -> Unit,
     ): Int {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
@@ -191,10 +239,13 @@ object VideoFrameExtractor {
                     null
                 }
             if (videoTrack != null && trackFormat != null && mime != null) {
-                val config = createStreamingConfig(trackFormat, rotationDegrees, timestampsUs)
+                val config = createStreamingConfig(trackFormat, options)
                 extractor.selectTrack(videoTrack)
-                if (timestampsUs.first() > 0L) {
-                    extractor.seekTo(timestampsUs.first(), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                if (options.timestampsUs.first() > 0L) {
+                    extractor.seekTo(
+                        options.timestampsUs.first(),
+                        MediaExtractor.SEEK_TO_PREVIOUS_SYNC,
+                    )
                 }
                 decoder =
                     MediaCodec.createDecoderByType(mime).apply {
@@ -205,7 +256,7 @@ object VideoFrameExtractor {
                         configure(trackFormat, null, null, 0)
                         start()
                     }
-                pumpDecoderLoop(extractor, decoder, config, onPlanes)
+                pumpDecoderLoop(extractor, decoder, config, onFrame)
             } else {
                 0
             }
@@ -220,7 +271,7 @@ object VideoFrameExtractor {
         extractor: MediaExtractor,
         decoder: MediaCodec,
         config: StreamingConfig,
-        onPlanes: suspend (index: Int, planes: Yuv420Planes) -> Unit,
+        onFrame: suspend (ExtractedVideoFrame) -> Unit,
     ): Int {
         val endLimitUs = config.timestampsUs.last() + 1_000_000L
         val state = DecodeLoopState()
@@ -231,7 +282,7 @@ object VideoFrameExtractor {
             if (!state.inputDone) {
                 state.inputDone = feedDecoderInput(extractor, decoder, endLimitUs)
             }
-            val progressed = drainDecoderOutput(decoder, state, config, onPlanes)
+            val progressed = drainDecoderOutput(decoder, state, config, onFrame)
             if (!progressed && state.inputDone) {
                 state.idleOutputPolls++
                 if (state.idleOutputPolls > 2_000) break
@@ -240,10 +291,26 @@ object VideoFrameExtractor {
             }
         }
 
-        val lastPlanes = config.lastMatchedPlanes
-        if (config.nextTargetIndex in 1 until total && lastPlanes != null) {
+        if (config.nextTargetIndex in 1 until total) {
+            val lastPlanes = config.lastMatchedPlanes
             while (config.nextTargetIndex < total) {
-                onPlanes(config.nextTargetIndex, lastPlanes)
+                val frame =
+                    if (config.emitDuplicatesAsMarkers) {
+                        ExtractedVideoFrame(
+                            index = config.nextTargetIndex,
+                            total = total,
+                            isDuplicate = true,
+                        )
+                    } else if (lastPlanes != null) {
+                        ExtractedVideoFrame(
+                            index = config.nextTargetIndex,
+                            total = total,
+                            yuv = lastPlanes,
+                        )
+                    } else {
+                        break
+                    }
+                onFrame(frame)
                 config.nextTargetIndex++
             }
         }
@@ -275,7 +342,7 @@ object VideoFrameExtractor {
         decoder: MediaCodec,
         state: DecodeLoopState,
         config: StreamingConfig,
-        onPlanes: suspend (index: Int, planes: Yuv420Planes) -> Unit,
+        onFrame: suspend (ExtractedVideoFrame) -> Unit,
     ): Boolean {
         val timeoutUs = if (state.inputDone) 10_000L else 2_000L
         val outIdx = decoder.dequeueOutputBuffer(state.bufferInfo, timeoutUs)
@@ -286,7 +353,7 @@ object VideoFrameExtractor {
                 true
             }
             outIdx >= 0 -> {
-                handleDecodedBuffer(decoder, outIdx, state, config, onPlanes)
+                handleDecodedBuffer(decoder, outIdx, state, config, onFrame)
                 true
             }
             else -> true
@@ -298,7 +365,7 @@ object VideoFrameExtractor {
         outIdx: Int,
         state: DecodeLoopState,
         config: StreamingConfig,
-        onPlanes: suspend (index: Int, planes: Yuv420Planes) -> Unit,
+        onFrame: suspend (ExtractedVideoFrame) -> Unit,
     ) {
         val info = state.bufferInfo
         val isEos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
@@ -326,17 +393,37 @@ object VideoFrameExtractor {
         }
 
         if (planesToEmit != null) {
-            config.lastMatchedPlanes = planesToEmit
-            while (
-                config.nextTargetIndex < total &&
-                    info.presentationTimeUs >= config.timestampsUs[config.nextTargetIndex]
-            ) {
-                onPlanes(config.nextTargetIndex, planesToEmit)
-                config.nextTargetIndex++
-            }
+            emitMatchedFrames(planesToEmit, info.presentationTimeUs, total, config, onFrame)
         }
         if (isEos) {
             state.outputDone = true
+        }
+    }
+
+    private suspend fun emitMatchedFrames(
+        planes: Yuv420Planes,
+        ptsUs: Long,
+        total: Int,
+        config: StreamingConfig,
+        onFrame: suspend (ExtractedVideoFrame) -> Unit,
+    ) {
+        if (!config.emitDuplicatesAsMarkers) {
+            config.lastMatchedPlanes = planes
+        }
+        var emittedPrimary = false
+        while (
+            config.nextTargetIndex < total && ptsUs >= config.timestampsUs[config.nextTargetIndex]
+        ) {
+            val idx = config.nextTargetIndex
+            val frame =
+                if (!emittedPrimary || !config.emitDuplicatesAsMarkers) {
+                    emittedPrimary = true
+                    ExtractedVideoFrame(index = idx, total = total, yuv = planes)
+                } else {
+                    ExtractedVideoFrame(index = idx, total = total, isDuplicate = true)
+                }
+            onFrame(frame)
+            config.nextTargetIndex++
         }
     }
 
@@ -351,10 +438,20 @@ object VideoFrameExtractor {
         val cropL = if (crop.width() > 0) crop.left else 0
         val cropT = if (crop.height() > 0) crop.top else 0
 
+        val yBuf = planes[0].buffer
+        val uBuf = planes[1].buffer
+        val vBuf = planes[2].buffer
+        val pooled =
+            config.planePool?.acquire(
+                yLen = yBuf.limit(),
+                uLen = uBuf.limit(),
+                vLen = vBuf.limit(),
+            )
+
         return Yuv420Planes(
-            y = copyBufferBytes(planes[0].buffer),
-            u = copyBufferBytes(planes[1].buffer),
-            v = copyBufferBytes(planes[2].buffer),
+            y = copyBufferBytes(yBuf, pooled?.y),
+            u = copyBufferBytes(uBuf, pooled?.u),
+            v = copyBufferBytes(vBuf, pooled?.v),
             yRowStride = planes[0].rowStride,
             uvRowStride = planes[1].rowStride,
             uvPixelStride = planes[1].pixelStride,
@@ -374,20 +471,29 @@ object VideoFrameExtractor {
         )
     }
 
-    private fun copyBufferBytes(buffer: ByteBuffer): ByteArray {
+    private fun copyBufferBytes(
+        buffer: ByteBuffer,
+        reusableDest: ByteArray?,
+    ): ByteArray {
         val view = buffer.duplicate()
         view.position(0)
-        val out = ByteArray(view.remaining())
-        view.get(out)
+        val remaining = view.remaining()
+        val out =
+            if (reusableDest != null && reusableDest.size >= remaining) {
+                reusableDest
+            } else {
+                ByteArray(remaining)
+            }
+        view.get(out, 0, remaining)
         return out
     }
 
     private fun createStreamingConfig(
         trackFormat: MediaFormat,
-        fallbackRotation: Int,
-        timestampsUs: List<Long>,
+        options: StreamOptions,
     ): StreamingConfig {
-        val rotation = readIntOrNull(trackFormat, MediaFormat.KEY_ROTATION) ?: fallbackRotation
+        val rotation =
+            readIntOrNull(trackFormat, MediaFormat.KEY_ROTATION) ?: options.rotationDegrees
         val height = readIntOrNull(trackFormat, MediaFormat.KEY_HEIGHT) ?: 0
         val colorStd = readIntOrNull(trackFormat, MediaFormat.KEY_COLOR_STANDARD)
         val colorRange = readIntOrNull(trackFormat, MediaFormat.KEY_COLOR_RANGE)
@@ -400,7 +506,9 @@ object VideoFrameExtractor {
         val isFullRange = colorRange == MediaFormat.COLOR_RANGE_FULL
         return StreamingConfig(
             rotationDegrees = rotation,
-            timestampsUs = timestampsUs,
+            timestampsUs = options.timestampsUs,
+            planePool = options.planePool,
+            emitDuplicatesAsMarkers = options.emitDuplicatesAsMarkers,
             isBt709 = isBt709,
             isFullRange = isFullRange,
         )
