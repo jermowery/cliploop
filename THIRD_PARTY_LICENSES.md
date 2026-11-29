@@ -2,7 +2,7 @@
 
 ClipLoop is free software licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** (`LICENSE`).
 
-ClipLoop bundles no custom native C/C++ libraries or proprietary SDKs. All video decoding and WebM encoding rely on the Android OS framework (`MediaMetadataRetriever`, `MediaExtractor`, `MediaCodec`, `MediaMuxer`), while Animated GIF quantization/LZW encoding and Animated WebP RIFF muxing are implemented in pure Kotlin within this repository.
+ClipLoop bundles no custom native C/C++ libraries or proprietary SDKs. All video decoding and WebM encoding rely on the Android OS framework (`MediaMetadataRetriever`, `MediaExtractor`, `MediaCodec`, `MediaMuxer`), while Animated GIF quantization/LZW encoding and Animated WebP RIFF muxing are implemented in pure Kotlin within this repository. The only `.so` library included in release builds is AndroidX's Apache-2.0 `libandroidx.graphics.path.so`, pulled in transitively by Jetpack Compose.
 
 The following open-source libraries are included in release builds (all licensed under the **Apache License 2.0**, which is compatible with GPLv3):
 

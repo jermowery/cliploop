@@ -1,7 +1,7 @@
 ClipLoop is a free, open-source, 100% offline Android app that converts video clips into Animated GIF, Animated WebP, or WebM files.
 
 Features:
-- Three output formats: Animated GIF (Median Cut palette + optional Floyd-Steinberg dithering), Animated WebP (lossy or lossless), and WebM (VP8 or VP9 with optional audio).
+- Three output formats: Animated GIF (Median Cut palette + optional ordered dithering), Animated WebP (lossy or lossless), and WebM (VP8 or VP9 with optional audio).
 - Two ways to start: pick a video manually inside ClipLoop (Photos & Videos picker or system Files browser), or share any video directly from Gallery, Files, or another app via Android's Share menu.
 - Precision controls: trim start/end times, choose resolution presets (Original, 1080p, 720p, 480p, 360p), adjust frame rate and quality, and configure looping.
 - Instant preview, save to Gallery (Pictures/ClipLoop or Movies/ClipLoop), or share directly.

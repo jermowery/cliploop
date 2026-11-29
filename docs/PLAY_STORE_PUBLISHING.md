@@ -84,6 +84,6 @@ git push origin v1.0.1
 GitHub Actions (`release.yml`) automatically:
 1. Runs all unit tests and Android lint.
 2. Computes `versionName = 1.0.1` and `versionCode = 10001` (`MAJOR*10000 + MINOR*100 + PATCH`).
-3. Builds & signs the release `.apk` and `.aab` with ProGuard/R8 mapping.
+3. Builds & signs the release `.apk` and `.aab` with ProGuard/R8 mapping and native debug symbols zip.
 4. Publishes a GitHub Release with SHA-256 checksums.
-5. Uploads the `.aab`, `mapping.txt`, and `fastlane/metadata/android` to Google Play (`internal` track by default, or select `alpha` / `beta` / `production` via **Actions -> Release -> Run workflow**).
+5. Uploads the `.aab`, `mapping.txt`, native debug symbols (embedded or `native-debug-symbols.zip`), and `fastlane/metadata/android` to Google Play (`internal` track by default, or select `alpha` / `beta` / `production` via **Actions -> Release -> Run workflow**).

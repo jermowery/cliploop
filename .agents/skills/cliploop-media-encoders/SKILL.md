@@ -9,9 +9,10 @@ description: >-
 
 # ClipLoop Media Encoders & Pipeline
 
-ClipLoop deliberately avoids bundled native media libraries (no FFmpeg `.so`
-files) to keep the `.aab` small (~2.8 MB), stay 16 KB page-size compliant by
-design, and maintain strict GPLv3 / zero-native-supply-chain hygiene.
+ClipLoop deliberately avoids bundled custom native media libraries (no FFmpeg `.so`
+files) to keep the `.aab` small (~2.8–3.0 MB), stay 16 KB page-size compliant by
+design, and keep a minimal native supply-chain footprint (only AndroidX Compose's
+16 KB-aligned `libandroidx.graphics.path.so` is permitted in `app-release.aab`).
 
 ## Key Files & Invariants
 
@@ -21,7 +22,7 @@ design, and maintain strict GPLv3 / zero-native-supply-chain hygiene.
    - Never upscale beyond source dimensions.
 
 2. **Animated GIF (`conversion/gif/`)**
-   - `MedianCutQuantizer`: uses an exact-palette fast path for `<= 256` colors and a 5-5-5 RGB histogram + optional Floyd-Steinberg dithering otherwise. Always clamp accumulated dithering RGB errors to `0..255`.
+   - `MedianCutQuantizer` & `YuvQuantizer`: uses an exact-palette fast path for `<= 256` colors, subsampled 5-5-5 RGB histogramming, optional ordered 4x4 Bayer dithering, and a fused 1-pass `YUV_420_888` quantizer (`quantizeYuv420Into`).
    - `LzwEncoder`: `minCodeSize = 8`, `clearCode = 256`, `eoiCode = 257`, max 12-bit code `4095`. Emit `clearCode` at `4096` and write 255-byte LSB-first sub-blocks terminated by `0x00`.
    - `GifEncoder`: clamp frame delay to `(delayMs / 10).coerceIn(2, 65535)` centiseconds (browsers/players treat `< 2` cs as 100 ms). Omit `NETSCAPE2.0` when `loopCount == 1`.
    - **Validation:** `GifEncoderTest` decodes multi-frame outputs via `javax.imageio.ImageIO`. Also check complex changes with `ffprobe`.

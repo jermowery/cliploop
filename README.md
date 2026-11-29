@@ -20,7 +20,7 @@ Licensed under **GNU GPL v3.0 or later (`GPL-3.0-or-later`)**.
 
 ## Features
 
-- **Three Output Formats (Pure Kotlin + Android Media APIs — Zero Native `.so` Blobs):**
+- **Three Output Formats (Pure Kotlin + Android Media APIs — No Custom Native Media Libraries):**
   - **Animated GIF:** Pure-Kotlin GIF89a encoder with Median Cut 256-color quantization, optional ordered Bayer dithering, and `NETSCAPE2.0` looping.
   - **Animated WebP:** Uses Android's built-in WebP frame encoder muxed via a pure-Kotlin RFC 9649 `VP8X`/`ANIM`/`ANMF` RIFF muxer (supports both lossy and lossless WebP).
   - **WebM:** Uses Android `MediaCodec` (`VP8` or `VP9`) + `MediaMuxer` (`MUXER_OUTPUT_WEBM`) with optional Vorbis/Opus audio.
@@ -31,7 +31,7 @@ Licensed under **GNU GPL v3.0 or later (`GPL-3.0-or-later`)**.
 - **Privacy by Design:**
   - **Zero ads, zero analytics, zero tracking, zero telemetry.**
   - **Zero permissions** in `AndroidManifest.xml` — no `INTERNET`, no `READ_MEDIA_VIDEO`, no `WRITE_EXTERNAL_STORAGE`.
-  - Automatic 16 KB memory page-size and 64-bit Play Store compliance (no native `.so` binaries).
+  - Verified 16 KB memory page-size and 64-bit Play Store compliance (no custom native binaries; AndroidX Compose's transitive `libandroidx.graphics.path.so` is 16 KB aligned and verified in CI).
 
 ## Building, Formatting & Testing Locally
 
