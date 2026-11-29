@@ -97,9 +97,10 @@ android {
         checkTestSources = false
         disable +=
             setOf(
-                "GradleDependency",
                 "AndroidGradlePluginVersion",
+                "GradleDependency",
                 "NewerVersionAvailable",
+                "OldTargetApi",
             )
     }
 }
