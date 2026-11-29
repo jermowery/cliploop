@@ -1,3 +1,3 @@
-ClipLoop 1.2.0:
-- Added live estimated output file size while adjusting format, trim, resolution, frame rate, quality, and codec options.
-- Improved Back navigation (system Back and top-bar Back arrow) to step smoothly backwards through Result -> Editor -> Home and cancel active conversions.
+ClipLoop 1.2.1:
+- Dramatically faster GIF, Animated WebP, and WebM encoding via single-pass streaming video decoding, multi-core pipelining, and faster quantization and LZW compression.
+- Fixed WebM encoder input buffer sizing so output WebM videos encode all frames cleanly.

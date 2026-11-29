@@ -1,0 +1,3 @@
+ClipLoop 1.2.1:
+- Dramatically faster GIF, Animated WebP, and WebM encoding via single-pass streaming video decoding, multi-core pipelining, and faster quantization and LZW compression.
+- Fixed WebM encoder input buffer sizing so output WebM videos encode all frames cleanly.
