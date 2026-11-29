@@ -4,11 +4,16 @@
 
     <!--
         ClipLoop works 100% offline and collects zero data.
-        Zero permissions required:
         - File picking uses Android Photo Picker / Storage Access Framework (no READ_MEDIA_VIDEO)
         - Saving uses MediaStore on API 29+ (no WRITE_EXTERNAL_STORAGE)
         - No INTERNET permission
+        - Foreground service permissions keep active local encoding running if you switch apps
+        - POST_NOTIFICATIONS is optional (Android 13+) and only requested if you tap to show progress notifications
     -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="true"
@@ -44,6 +49,11 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".conversion.android.ConversionForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProcessing|dataSync" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

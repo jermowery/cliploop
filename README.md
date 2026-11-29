@@ -30,7 +30,7 @@ Licensed under **GNU GPL v3.0 or later (`GPL-3.0-or-later`)**.
 - **Editing Controls:** Trim start/end range, scale resolution (`Original`, `1080p`, `720p`, `480p`, `360p`), adjust frame rate & quality, toggle looping/dithering/codec/audio.
 - **Privacy by Design:**
   - **Zero ads, zero analytics, zero tracking, zero telemetry.**
-  - **Zero permissions** in `AndroidManifest.xml` — no `INTERNET`, no `READ_MEDIA_VIDEO`, no `WRITE_EXTERNAL_STORAGE`.
+  - **Zero network or storage permissions** in `AndroidManifest.xml` — no `INTERNET`, no `READ_MEDIA_VIDEO`, no `WRITE_EXTERNAL_STORAGE` (only foreground service permissions to keep active encoding running across app switches, plus an optional `POST_NOTIFICATIONS` button shown only during encoding on Android 13+).
   - Verified 16 KB memory page-size and 64-bit Play Store compliance (no custom native binaries; AndroidX Compose's transitive `libandroidx.graphics.path.so` is 16 KB aligned and verified in CI).
 
 ## Building, Formatting & Testing Locally

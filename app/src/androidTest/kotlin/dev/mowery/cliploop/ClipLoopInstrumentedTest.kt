@@ -21,7 +21,7 @@ class ClipLoopInstrumentedTest {
     @get:Rule val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun appContext_hasExpectedPackageNameAndZeroPermissions() {
+    fun appContext_hasExpectedPackageName() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertEquals("dev.mowery.cliploop", context.packageName)
     }

@@ -134,6 +134,9 @@ fun ClipLoopApp(
     onNavigateBack: () -> Unit = {},
     onConfirmDiscard: () -> Unit = {},
     onDismissDiscard: () -> Unit = {},
+    showNotificationPermissionPrompt: Boolean = false,
+    notificationPermissionDeclined: Boolean = false,
+    onRequestNotificationPermission: () -> Unit = {},
 ) {
     if (state.showLicensesPage) {
         OpenSourceLicensesScreen(
@@ -271,6 +274,9 @@ fun ClipLoopApp(
                                         stringResource(R.string.progress_converting),
                                     ),
                             format = state.settings?.format ?: OutputFormat.GIF,
+                            showNotificationPermissionPrompt = showNotificationPermissionPrompt,
+                            notificationPermissionDeclined = notificationPermissionDeclined,
+                            onRequestNotificationPermission = onRequestNotificationPermission,
                             onCancel = onCancelConversion,
                         )
 
@@ -557,6 +563,9 @@ private fun LoadingSection() {
 private fun ConvertingSection(
     progress: ConversionProgress,
     format: OutputFormat,
+    showNotificationPermissionPrompt: Boolean,
+    notificationPermissionDeclined: Boolean,
+    onRequestNotificationPermission: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -608,6 +617,43 @@ private fun ConvertingSection(
                 modifier = Modifier.heightIn(min = 48.dp).testTag("cancel_button"),
             ) {
                 Text(stringResource(R.string.action_cancel))
+            }
+            if (showNotificationPermissionPrompt) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().testTag("notification_permission_card"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text =
+                                stringResource(
+                                    if (notificationPermissionDeclined) {
+                                        R.string.notification_permission_declined_note
+                                    } else {
+                                        R.string.notification_permission_optional_body
+                                    }
+                                ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (!notificationPermissionDeclined) {
+                            OutlinedButton(
+                                onClick = onRequestNotificationPermission,
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("request_notification_permission_button"),
+                            ) {
+                                Text(stringResource(R.string.action_show_progress_notification))
+                            }
+                        }
+                    }
+                }
             }
         }
     }

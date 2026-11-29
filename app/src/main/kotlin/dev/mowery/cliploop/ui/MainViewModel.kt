@@ -8,8 +8,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.mowery.cliploop.R
+import dev.mowery.cliploop.conversion.android.ActiveConversionSnapshot
 import dev.mowery.cliploop.conversion.android.AndroidVideoConverter
 import dev.mowery.cliploop.conversion.android.AndroidVideoMetadataSource
+import dev.mowery.cliploop.conversion.android.ConversionHost
+import dev.mowery.cliploop.conversion.android.ServiceConversionHost
 import dev.mowery.cliploop.conversion.android.VideoConverter
 import dev.mowery.cliploop.conversion.android.VideoMetadataSource
 import dev.mowery.cliploop.model.ConversionProgress
@@ -39,6 +42,7 @@ class MainViewModel(
     private val gallerySaver: GallerySaver,
     private val gplLicenseLoader: suspend () -> String,
     private val apacheLicenseLoader: suspend () -> String = { "" },
+    private val conversionHost: ConversionHost? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -46,8 +50,23 @@ class MainViewModel(
 
     private var activeJob: Job? = null
     private var saveJob: Job? = null
+    private var thumbnailLoadJob: Job? = null
+    private var loadingThumbnailUri: Uri? = null
+    private var handledTerminalConversionId: Long? = null
+
+    init {
+        conversionHost?.let { host ->
+            viewModelScope.launch {
+                host.snapshot.collect { snap ->
+                    applyConversionSnapshot(snap, host)
+                }
+            }
+        }
+    }
 
     fun onVideoSelected(uri: Uri) {
+        conversionHost?.cancelConversion()
+        conversionHost?.clearTerminal()
         activeJob?.cancel()
         saveJob?.cancel()
         saveJob = null
@@ -127,28 +146,33 @@ class MainViewModel(
         val settings = _uiState.value.settings?.validated(meta.durationMs) ?: return
 
         activeJob?.cancel()
-        activeJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    stage = ScreenStage.CONVERTING,
-                    progress = ConversionProgress(0, 1, ""),
-                    result = null,
-                    savedUri = null,
-                    errorMessage = null,
-                    pendingConfirmation = null,
-                )
-            }
-            try {
-                executeConversion(meta, settings)
-            } catch (_: CancellationException) {
+        if (conversionHost != null) {
+            activeJob = null
+            conversionHost.startConversion(meta, settings)
+        } else {
+            activeJob = viewModelScope.launch {
                 _uiState.update {
                     it.copy(
-                        stage = ScreenStage.EDITOR,
-                        progress = null,
+                        stage = ScreenStage.CONVERTING,
+                        progress = ConversionProgress(0, 1, ""),
+                        result = null,
+                        savedUri = null,
+                        errorMessage = null,
                         pendingConfirmation = null,
-                        snackbarMessage =
-                            UiText.StringResource(R.string.snackbar_conversion_cancelled),
                     )
+                }
+                try {
+                    executeConversion(meta, settings)
+                } catch (_: CancellationException) {
+                    _uiState.update {
+                        it.copy(
+                            stage = ScreenStage.EDITOR,
+                            progress = null,
+                            pendingConfirmation = null,
+                            snackbarMessage =
+                                UiText.StringResource(R.string.snackbar_conversion_cancelled),
+                        )
+                    }
                 }
             }
         }
@@ -311,12 +335,21 @@ class MainViewModel(
         _uiState.update { it.copy(pendingConfirmation = null) }
     }
 
+    fun refreshConversionNotification() {
+        conversionHost?.refreshNotification()
+    }
+
     private fun performCancelConversion() {
-        activeJob?.cancel()
-        activeJob = null
+        if (conversionHost != null) {
+            conversionHost.cancelConversion()
+        } else {
+            activeJob?.cancel()
+            activeJob = null
+        }
     }
 
     private fun performEditAgain() {
+        conversionHost?.clearTerminal()
         saveJob?.cancel()
         saveJob = null
         _uiState.update {
@@ -332,6 +365,8 @@ class MainViewModel(
     }
 
     private fun performClearVideo() {
+        conversionHost?.cancelConversion()
+        conversionHost?.clearTerminal()
         activeJob?.cancel()
         activeJob = null
         saveJob?.cancel()
@@ -432,6 +467,109 @@ class MainViewModel(
         }
     }
 
+    private fun applyConversionSnapshot(
+        snap: ActiveConversionSnapshot,
+        host: ConversionHost,
+    ) {
+        when (snap) {
+            ActiveConversionSnapshot.Idle -> Unit
+            is ActiveConversionSnapshot.Running ->
+                updateSnapshotMetadata(snap.metadata) { current ->
+                    current.copy(
+                        stage = ScreenStage.CONVERTING,
+                        settings = snap.settings,
+                        progress = snap.progress,
+                        result = null,
+                        savedUri = null,
+                        errorMessage = null,
+                    )
+                }
+            is ActiveConversionSnapshot.Completed ->
+                applyTerminalSnapshot(snap.id, snap.metadata) { current ->
+                    current.copy(
+                        stage = ScreenStage.RESULT,
+                        settings = snap.settings,
+                        result = snap.result,
+                        progress = null,
+                        pendingConfirmation = null,
+                    )
+                }
+            is ActiveConversionSnapshot.Cancelled ->
+                applyTerminalSnapshot(snap.id, snap.metadata, clearHostAfter = host) { current ->
+                    current.copy(
+                        stage = ScreenStage.EDITOR,
+                        settings = snap.settings,
+                        progress = null,
+                        pendingConfirmation = null,
+                        snackbarMessage =
+                            UiText.StringResource(R.string.snackbar_conversion_cancelled),
+                    )
+                }
+            is ActiveConversionSnapshot.Failed ->
+                applyTerminalSnapshot(snap.id, snap.metadata, clearHostAfter = host) { current ->
+                    current.copy(
+                        stage = ScreenStage.EDITOR,
+                        settings = snap.settings,
+                        progress = null,
+                        errorMessage = snap.message,
+                        pendingConfirmation = null,
+                    )
+                }
+        }
+    }
+
+    private fun applyTerminalSnapshot(
+        id: Long,
+        metadata: VideoMetadata,
+        clearHostAfter: ConversionHost? = null,
+        transform: (MainUiState) -> MainUiState,
+    ) {
+        if (handledTerminalConversionId != id) {
+            handledTerminalConversionId = id
+            updateSnapshotMetadata(metadata, transform)
+            clearHostAfter?.clearTerminal()
+        }
+    }
+
+    private fun updateSnapshotMetadata(
+        metadata: VideoMetadata,
+        transform: (MainUiState) -> MainUiState,
+    ) {
+        _uiState.update { current ->
+            val sameVideo = current.metadata?.uri == metadata.uri
+            transform(
+                current.copy(
+                    metadata = metadata,
+                    previewThumbnail = if (sameVideo) current.previewThumbnail else null,
+                )
+            )
+        }
+        ensurePreviewThumbnail(metadata.uri)
+    }
+
+    private fun ensurePreviewThumbnail(uri: Uri) {
+        if (_uiState.value.previewThumbnail != null) return
+        if (thumbnailLoadJob?.isActive == true && loadingThumbnailUri == uri) return
+        loadingThumbnailUri = uri
+        thumbnailLoadJob?.cancel()
+        thumbnailLoadJob = viewModelScope.launch {
+            val thumb = runCatching {
+                metadataSource.extractPreviewThumbnail(uri, timeUs = 0L, maxWidth = 640)
+            }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+            if (thumb != null) {
+                _uiState.update { state ->
+                    if (state.metadata?.uri == uri && state.previewThumbnail == null) {
+                        state.copy(previewThumbnail = thumb)
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
     companion object {
         fun factory(context: Context): ViewModelProvider.Factory {
             val appContext = context.applicationContext
@@ -442,6 +580,7 @@ class MainViewModel(
                         metadataSource = AndroidVideoMetadataSource(appContext),
                         videoConverter = AndroidVideoConverter(appContext),
                         gallerySaver = MediaStoreSaver(appContext),
+                        conversionHost = ServiceConversionHost(appContext),
                         gplLicenseLoader = {
                             withContext(Dispatchers.IO) {
                                 appContext.resources

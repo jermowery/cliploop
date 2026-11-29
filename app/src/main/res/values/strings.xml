@@ -198,4 +198,10 @@
     <string name="size_bytes"><xliff:g id="value" example="512">%1$d</xliff:g> B</string>
     <string name="size_kilobytes"><xliff:g id="value" example="12.5">%1$.1f</xliff:g> KB</string>
     <string name="size_megabytes"><xliff:g id="value" example="1.50">%1$.2f</xliff:g> MB</string>
+    <string name="notification_channel_conversion_name">Video conversions</string>
+    <string name="notification_channel_conversion_description">Optional status bar progress while ClipLoop converts videos in the background.</string>
+    <string name="notification_permission_optional_body">Your conversion will keep running even if you switch apps. Showing live progress in the status bar is optional.</string>
+    <string name="action_show_progress_notification">Show progress notification (optional)</string>
+    <string name="notification_permission_declined_note">Notifications are off. Your video is still converting and you can return to this screen anytime.</string>
+    <string name="notification_conversion_complete_body">Your %1$s loop is ready to preview and save.</string>
 </resources>

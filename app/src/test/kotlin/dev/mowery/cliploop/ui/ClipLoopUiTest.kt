@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import dev.mowery.cliploop.R
 import dev.mowery.cliploop.conversion.util.OutputSizeEstimator
+import dev.mowery.cliploop.model.ConversionProgress
 import dev.mowery.cliploop.model.ConversionResult
 import dev.mowery.cliploop.model.ConversionSettings
 import dev.mowery.cliploop.model.OutputFormat
@@ -372,5 +373,131 @@ class ClipLoopUiTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun homeScreen_neverShowsNotificationPermissionPrompt() {
+        composeRule.setContent {
+            ClipLoopTheme(dynamicColor = false) {
+                ClipLoopApp(
+                    state = MainUiState(stage = ScreenStage.HOME),
+                    onPickFromPhotos = {},
+                    onBrowseFiles = {},
+                    onFormatChange = {},
+                    onSettingsChange = {},
+                    onStartConversion = {},
+                    onCancelConversion = {},
+                    onSaveToGallery = {},
+                    onShareResult = {},
+                    onOpenResult = {},
+                    onEditAgain = {},
+                    onClearVideo = {},
+                    onDismissError = {},
+                    onConsumeSnackbar = {},
+                    onOpenAbout = {},
+                    onDismissAbout = {},
+                    showNotificationPermissionPrompt = true,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("notification_permission_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("request_notification_permission_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun convertingScreen_optionalNotificationButtonInvokesCallback() {
+        var requested = false
+        val metadata = sampleMetadata(99)
+        composeRule.setContent {
+            ClipLoopTheme(dynamicColor = false) {
+                ClipLoopApp(
+                    state =
+                        MainUiState(
+                            stage = ScreenStage.CONVERTING,
+                            metadata = metadata,
+                            settings =
+                                ConversionSettings.defaultsFor(
+                                    OutputFormat.GIF,
+                                    metadata.durationMs,
+                                    metadata.hasAudio,
+                                ),
+                            progress = ConversionProgress(2, 10, "Encoding frame 2 of 10"),
+                        ),
+                    onPickFromPhotos = {},
+                    onBrowseFiles = {},
+                    onFormatChange = {},
+                    onSettingsChange = {},
+                    onStartConversion = {},
+                    onCancelConversion = {},
+                    onSaveToGallery = {},
+                    onShareResult = {},
+                    onOpenResult = {},
+                    onEditAgain = {},
+                    onClearVideo = {},
+                    onDismissError = {},
+                    onConsumeSnackbar = {},
+                    onOpenAbout = {},
+                    onDismissAbout = {},
+                    showNotificationPermissionPrompt = true,
+                    notificationPermissionDeclined = false,
+                    onRequestNotificationPermission = { requested = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("notification_permission_card").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("request_notification_permission_button")
+            .assertIsDisplayed()
+            .performClick()
+        assertTrue(requested)
+    }
+
+    @Test
+    fun convertingScreen_declinedNotificationHidesButtonAndShowsNote() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val metadata = sampleMetadata(100)
+        composeRule.setContent {
+            ClipLoopTheme(dynamicColor = false) {
+                ClipLoopApp(
+                    state =
+                        MainUiState(
+                            stage = ScreenStage.CONVERTING,
+                            metadata = metadata,
+                            settings =
+                                ConversionSettings.defaultsFor(
+                                    OutputFormat.GIF,
+                                    metadata.durationMs,
+                                    metadata.hasAudio,
+                                ),
+                            progress = ConversionProgress(2, 10, "Encoding frame 2 of 10"),
+                        ),
+                    onPickFromPhotos = {},
+                    onBrowseFiles = {},
+                    onFormatChange = {},
+                    onSettingsChange = {},
+                    onStartConversion = {},
+                    onCancelConversion = {},
+                    onSaveToGallery = {},
+                    onShareResult = {},
+                    onOpenResult = {},
+                    onEditAgain = {},
+                    onClearVideo = {},
+                    onDismissError = {},
+                    onConsumeSnackbar = {},
+                    onOpenAbout = {},
+                    onDismissAbout = {},
+                    showNotificationPermissionPrompt = true,
+                    notificationPermissionDeclined = true,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("notification_permission_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("request_notification_permission_button").assertDoesNotExist()
+        composeRule
+            .onNodeWithText(context.getString(R.string.notification_permission_declined_note))
+            .assertIsDisplayed()
     }
 }

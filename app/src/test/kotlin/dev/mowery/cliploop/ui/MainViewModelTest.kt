@@ -4,6 +4,8 @@ package dev.mowery.cliploop.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
+import dev.mowery.cliploop.conversion.android.ActiveConversionSnapshot
+import dev.mowery.cliploop.conversion.android.ConversionHost
 import dev.mowery.cliploop.conversion.android.VideoConverter
 import dev.mowery.cliploop.conversion.android.VideoMetadataSource
 import dev.mowery.cliploop.model.ConversionProgress
@@ -16,6 +18,9 @@ import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -40,6 +45,7 @@ class MainViewModelTest {
 
     private class FakeMetadataSource : VideoMetadataSource {
         var shouldFail = false
+        var thumbnail: Bitmap? = null
 
         override suspend fun extractMetadata(uri: Uri): VideoMetadata {
             if (shouldFail) throw IllegalStateException("Corrupt video")
@@ -60,7 +66,7 @@ class MainViewModelTest {
             uri: Uri,
             timeUs: Long,
             maxWidth: Int,
-        ): Bitmap? = null
+        ): Bitmap? = thumbnail
     }
 
     private class FakeVideoConverter : VideoConverter {
@@ -347,5 +353,132 @@ class MainViewModelTest {
         gate.complete(Unit)
         assertEquals(ScreenStage.RESULT, viewModel.uiState.value.stage)
         assertNull(viewModel.uiState.value.pendingConfirmation)
+    }
+
+    @Test
+    fun newViewModel_reattachesToRunningAndCompletedHostSnapshots() = runTest {
+        metadataSource.thumbnail = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        val uri = Uri.parse("content://media/video/11")
+        val metadata = metadataSource.extractMetadata(uri)
+        val settings = ConversionSettings.defaultsFor(OutputFormat.GIF, metadata.durationMs, true)
+        val fakeHost =
+            FakeConversionHost(
+                ActiveConversionSnapshot.Running(
+                    id = 42L,
+                    metadata = metadata,
+                    settings = settings,
+                    progress = ConversionProgress(3, 10, "Encoding frame 3 of 10"),
+                )
+            )
+
+        val reattachedViewModel =
+            MainViewModel(
+                metadataSource = metadataSource,
+                videoConverter = videoConverter,
+                gallerySaver = gallerySaver,
+                gplLicenseLoader = { "GPL" },
+                conversionHost = fakeHost,
+            )
+
+        assertEquals(ScreenStage.CONVERTING, reattachedViewModel.uiState.value.stage)
+        assertEquals(3, reattachedViewModel.uiState.value.progress?.currentFrame)
+        assertNotNull(reattachedViewModel.uiState.value.previewThumbnail)
+
+        val outputFile = File.createTempFile("reattach", ".gif")
+        outputFile.writeBytes(byteArrayOf(1, 2, 3))
+        val completedResult =
+            ConversionResult(
+                file = outputFile,
+                format = OutputFormat.GIF,
+                width = 480,
+                height = 270,
+                frameCount = 10,
+                durationMs = 1_000L,
+                fileSizeBytes = outputFile.length(),
+            )
+        fakeHost.mutableSnapshot.value =
+            ActiveConversionSnapshot.Completed(
+                id = 42L,
+                metadata = metadata,
+                settings = settings,
+                result = completedResult,
+            )
+
+        assertEquals(ScreenStage.RESULT, reattachedViewModel.uiState.value.stage)
+        assertEquals(completedResult, reattachedViewModel.uiState.value.result)
+        outputFile.delete()
+    }
+
+    @Test
+    fun viewModelWithHost_startCancelAndRefreshDelegateToHost() = runTest {
+        val fakeHost = FakeConversionHost(ActiveConversionSnapshot.Idle)
+        val hostedViewModel =
+            MainViewModel(
+                metadataSource = metadataSource,
+                videoConverter = videoConverter,
+                gallerySaver = gallerySaver,
+                gplLicenseLoader = { "GPL" },
+                conversionHost = fakeHost,
+            )
+
+        hostedViewModel.onVideoSelected(Uri.parse("content://media/video/12"))
+        hostedViewModel.startConversion()
+        assertEquals(1, fakeHost.startCount)
+        assertEquals(ScreenStage.CONVERTING, hostedViewModel.uiState.value.stage)
+
+        hostedViewModel.refreshConversionNotification()
+        assertEquals(1, fakeHost.refreshCount)
+
+        hostedViewModel.cancelConversion()
+        hostedViewModel.confirmDiscard()
+        assertEquals(2, fakeHost.cancelCount)
+        assertEquals(ScreenStage.EDITOR, hostedViewModel.uiState.value.stage)
+        assertEquals(2, fakeHost.clearTerminalCount)
+    }
+
+    private class FakeConversionHost(initial: ActiveConversionSnapshot) : ConversionHost {
+        val mutableSnapshot = MutableStateFlow(initial)
+        override val snapshot: StateFlow<ActiveConversionSnapshot> = mutableSnapshot.asStateFlow()
+
+        var startCount = 0
+        var cancelCount = 0
+        var clearTerminalCount = 0
+        var refreshCount = 0
+        private var nextId = 1L
+
+        override fun startConversion(metadata: VideoMetadata, settings: ConversionSettings) {
+            startCount++
+            mutableSnapshot.value =
+                ActiveConversionSnapshot.Running(
+                    id = nextId++,
+                    metadata = metadata,
+                    settings = settings,
+                    progress = ConversionProgress(0, 1, ""),
+                )
+        }
+
+        override fun cancelConversion() {
+            cancelCount++
+            val current = mutableSnapshot.value
+            if (current is ActiveConversionSnapshot.Running) {
+                mutableSnapshot.value =
+                    ActiveConversionSnapshot.Cancelled(
+                        id = current.id,
+                        metadata = current.metadata,
+                        settings = current.settings,
+                    )
+            }
+        }
+
+        override fun clearTerminal() {
+            clearTerminalCount++
+            if (mutableSnapshot.value !is ActiveConversionSnapshot.Running) {
+                mutableSnapshot.value = ActiveConversionSnapshot.Idle
+            }
+        }
+
+        override fun refreshNotification() {
+            refreshCount++
+        }
     }
 }

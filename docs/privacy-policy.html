@@ -28,10 +28,19 @@
 
   <h2>2. Network &amp; Permissions</h2>
   <p>
-    ClipLoop does not request the <code>INTERNET</code> permission and never connects to any remote
-    server. Videos are read exclusively from the file you explicitly pick or share into the app via
+    ClipLoop does not request the <code>INTERNET</code> permission, media-library read
+    permissions, or external-storage write permissions, and never connects to any remote server.
+    Videos are read exclusively from the file you explicitly pick or share into the app via
     Android's system file picker or share sheet, and converted files are written only to app cache
     or your device gallery when you tap Save.
+  </p>
+  <p>
+    ClipLoop uses Android foreground service permissions (<code>FOREGROUND_SERVICE</code>,
+    <code>FOREGROUND_SERVICE_MEDIA_PROCESSING</code>, and <code>FOREGROUND_SERVICE_DATA_SYNC</code>)
+    solely to keep an active local conversion running if you switch apps. On Android 13+, you can
+    also optionally tap a button while converting to grant <code>POST_NOTIFICATIONS</code> and
+    display live conversion progress in your status bar; this is never requested on launch and
+    conversions work without it.
   </p>
 
   <h2>3. Third-Party Advertising &amp; SDKs</h2>

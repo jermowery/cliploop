@@ -51,6 +51,8 @@ Google Play requires creating the app shell and uploading the first `.aab` manua
    - **Data Safety:**
      - Does your app collect or share any of the required user data types? **No.**
      - (ClipLoop has zero `INTERNET` permission, zero analytics, and processes everything locally.)
+   - **Foreground Service Permissions (App Content):**
+     - Declare `mediaProcessing` (Android 15+ local video-to-GIF/WebP/WebM conversion so switching apps does not freeze or kill active encoding) and `dataSync` (Android 14 compatibility fallback for the same local conversion foreground service).
    - **Store Listing Graphics:** Ready in `fastlane/metadata/android/en-US/images/`:
      - App icon (`512x512`): `icon.png`
      - Feature graphic (`1024x500`): `featureGraphic.png`
