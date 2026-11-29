@@ -238,6 +238,21 @@ class ClipLoopAccessibilityTest {
             .assert(hasContentDescription("Back to edit settings"))
     }
 
+    @Test
+    fun discardConfirmationDialog_rendersClearCopyAndAccessibleActions() {
+        setClipLoopContent(
+            state =
+                MainUiState(
+                    stage = ScreenStage.RESULT,
+                    metadata = sampleMetadata(),
+                    pendingConfirmation = DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_EDITOR,
+                )
+        )
+        composeRule.onNodeWithTag("discard_confirmation_dialog").assertExists()
+        composeRule.onNodeWithTag("confirm_discard_button").assertExists()
+        composeRule.onNodeWithTag("dismiss_discard_button").assertExists()
+    }
+
     private fun sampleMetadata() =
         VideoMetadata(
             uri = Uri.parse("content://media/video/33"),

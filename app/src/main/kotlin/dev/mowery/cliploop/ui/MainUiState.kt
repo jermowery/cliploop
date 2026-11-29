@@ -9,6 +9,14 @@ import dev.mowery.cliploop.model.ConversionResult
 import dev.mowery.cliploop.model.ConversionSettings
 import dev.mowery.cliploop.model.VideoMetadata
 
+/** Confirmation prompt shown before discarding active work, unsaved output, or edits. */
+enum class DiscardConfirmation {
+    CANCEL_CONVERSION,
+    DISCARD_UNSAVED_RESULT_TO_EDITOR,
+    DISCARD_UNSAVED_RESULT_TO_HOME,
+    LEAVE_EDITOR,
+}
+
 /** Active screen state in ClipLoop's unidirectional UI flow. */
 enum class ScreenStage {
     HOME,
@@ -30,6 +38,7 @@ data class MainUiState(
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
     val snackbarMessage: String? = null,
+    val pendingConfirmation: DiscardConfirmation? = null,
     val showAboutDialog: Boolean = false,
     val showLicensesPage: Boolean = false,
     val gplLicenseText: String? = null,

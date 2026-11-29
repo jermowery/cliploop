@@ -97,6 +97,8 @@ class MainActivity : ComponentActivity() {
                         onOpenLicenses = viewModel::openLicensesPage,
                         onCloseLicenses = viewModel::closeLicensesPage,
                         onNavigateBack = { viewModel.navigateBack() },
+                        onConfirmDiscard = viewModel::confirmDiscard,
+                        onDismissDiscard = viewModel::dismissDiscardConfirmation,
                     )
                 }
             }

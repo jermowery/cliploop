@@ -180,15 +180,23 @@ class MainViewModelTest {
         assertTrue(gatedVm.uiState.value.isSaving)
 
         gatedVm.clearVideo()
+        assertEquals(
+            DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_HOME,
+            gatedVm.uiState.value.pendingConfirmation,
+        )
+        assertEquals(ScreenStage.RESULT, gatedVm.uiState.value.stage)
+
+        gatedVm.confirmDiscard()
         gate.complete(Unit)
 
         assertEquals(ScreenStage.HOME, gatedVm.uiState.value.stage)
         assertNull(gatedVm.uiState.value.savedUri)
         assertNull(gatedVm.uiState.value.result)
+        assertNull(gatedVm.uiState.value.pendingConfirmation)
     }
 
     @Test
-    fun cancelConversion_returnsToEditorCleanly() = runTest {
+    fun cancelConversion_promptsThenReturnsToEditorOnConfirm() = runTest {
         val gate = CompletableDeferred<Unit>()
         videoConverter.gate = gate
 
@@ -197,8 +205,21 @@ class MainViewModelTest {
         assertEquals(ScreenStage.CONVERTING, viewModel.uiState.value.stage)
 
         viewModel.cancelConversion()
+        assertEquals(
+            DiscardConfirmation.CANCEL_CONVERSION,
+            viewModel.uiState.value.pendingConfirmation,
+        )
+        assertEquals(ScreenStage.CONVERTING, viewModel.uiState.value.stage)
+
+        viewModel.dismissDiscardConfirmation()
+        assertNull(viewModel.uiState.value.pendingConfirmation)
+        assertEquals(ScreenStage.CONVERTING, viewModel.uiState.value.stage)
+
+        viewModel.cancelConversion()
+        viewModel.confirmDiscard()
         assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
         assertNull(viewModel.uiState.value.result)
+        assertNull(viewModel.uiState.value.pendingConfirmation)
     }
 
     @Test
@@ -227,13 +248,57 @@ class MainViewModelTest {
     }
 
     @Test
-    fun navigateBack_stepsBackwardsThroughFlowWithoutExitingPrematurely() = runTest {
+    fun navigateBack_guardsLossyTransitionsAndDismissesCleanly() = runTest {
         assertTrue(!viewModel.navigateBack())
         assertEquals(ScreenStage.HOME, viewModel.uiState.value.stage)
 
         viewModel.onVideoSelected(Uri.parse("content://media/video/7"))
         assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
 
+        val gate = CompletableDeferred<Unit>()
+        videoConverter.gate = gate
+        viewModel.startConversion()
+        assertEquals(ScreenStage.CONVERTING, viewModel.uiState.value.stage)
+
+        assertTrue(viewModel.navigateBack())
+        assertEquals(
+            DiscardConfirmation.CANCEL_CONVERSION,
+            viewModel.uiState.value.pendingConfirmation,
+        )
+        assertTrue(viewModel.navigateBack())
+        assertNull(viewModel.uiState.value.pendingConfirmation)
+        assertEquals(ScreenStage.CONVERTING, viewModel.uiState.value.stage)
+
+        assertTrue(viewModel.navigateBack())
+        viewModel.confirmDiscard()
+        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
+
+        videoConverter.gate = null
+        viewModel.onFormatSelected(OutputFormat.WEBP)
+        viewModel.startConversion()
+        assertEquals(ScreenStage.RESULT, viewModel.uiState.value.stage)
+
+        assertTrue(viewModel.navigateBack())
+        assertEquals(
+            DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_EDITOR,
+            viewModel.uiState.value.pendingConfirmation,
+        )
+        viewModel.confirmDiscard()
+        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
+        assertNull(viewModel.uiState.value.result)
+        assertNotNull(viewModel.uiState.value.metadata)
+
+        assertTrue(viewModel.navigateBack())
+        assertEquals(DiscardConfirmation.LEAVE_EDITOR, viewModel.uiState.value.pendingConfirmation)
+        viewModel.confirmDiscard()
+        assertEquals(ScreenStage.HOME, viewModel.uiState.value.stage)
+        assertNull(viewModel.uiState.value.metadata)
+        assertNull(viewModel.uiState.value.settings)
+    }
+
+    @Test
+    fun navigateBack_closesAboutAndLicensesBeforeLeavingEditor() = runTest {
+        viewModel.onVideoSelected(Uri.parse("content://media/video/6"))
         viewModel.openAbout()
         assertTrue(viewModel.navigateBack())
         assertTrue(!viewModel.uiState.value.showAboutDialog)
@@ -243,29 +308,44 @@ class MainViewModelTest {
         assertTrue(viewModel.navigateBack())
         assertTrue(!viewModel.uiState.value.showLicensesPage)
         assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
+    }
 
+    @Test
+    fun savedResultAndUneditedEditor_navigateBackWithoutConfirmation() = runTest {
+        viewModel.onVideoSelected(Uri.parse("content://media/video/8"))
+        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
+
+        // Default unedited editor steps back to HOME immediately with no warning.
+        assertTrue(viewModel.navigateBack())
+        assertNull(viewModel.uiState.value.pendingConfirmation)
+        assertEquals(ScreenStage.HOME, viewModel.uiState.value.stage)
+
+        // Already-saved RESULT steps back to EDITOR without warning.
+        viewModel.onVideoSelected(Uri.parse("content://media/video/9"))
+        viewModel.startConversion()
+        viewModel.saveToGallery()
+        assertNotNull(viewModel.uiState.value.savedUri)
+
+        assertTrue(viewModel.navigateBack())
+        assertNull(viewModel.uiState.value.pendingConfirmation)
+        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
+    }
+
+    @Test
+    fun conversionCompletingWhileCancelPromptOpen_clearsStaleConfirmation() = runTest {
         val gate = CompletableDeferred<Unit>()
         videoConverter.gate = gate
-        viewModel.startConversion()
-        assertEquals(ScreenStage.CONVERTING, viewModel.uiState.value.stage)
 
-        assertTrue(viewModel.navigateBack())
-        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
-
-        videoConverter.gate = null
+        viewModel.onVideoSelected(Uri.parse("content://media/video/10"))
         viewModel.startConversion()
+        viewModel.cancelConversion()
+        assertEquals(
+            DiscardConfirmation.CANCEL_CONVERSION,
+            viewModel.uiState.value.pendingConfirmation,
+        )
+
+        gate.complete(Unit)
         assertEquals(ScreenStage.RESULT, viewModel.uiState.value.stage)
-
-        assertTrue(viewModel.navigateBack())
-        assertEquals(ScreenStage.EDITOR, viewModel.uiState.value.stage)
-        assertNull(viewModel.uiState.value.result)
-        assertNotNull(viewModel.uiState.value.metadata)
-
-        assertTrue(viewModel.navigateBack())
-        assertEquals(ScreenStage.HOME, viewModel.uiState.value.stage)
-        assertNull(viewModel.uiState.value.metadata)
-        assertNull(viewModel.uiState.value.settings)
-
-        assertTrue(!viewModel.navigateBack())
+        assertNull(viewModel.uiState.value.pendingConfirmation)
     }
 }

@@ -45,6 +45,8 @@ class ClipLoopUiTest {
         onOpenAbout: () -> Unit = {},
         onCloseLicenses: () -> Unit = {},
         onNavigateBack: () -> Unit = {},
+        onConfirmDiscard: () -> Unit = {},
+        onDismissDiscard: () -> Unit = {},
     ) {
         composeRule.setContent {
             ClipLoopTheme(dynamicColor = false) {
@@ -68,6 +70,8 @@ class ClipLoopUiTest {
                     onOpenLicenses = {},
                     onCloseLicenses = onCloseLicenses,
                     onNavigateBack = onNavigateBack,
+                    onConfirmDiscard = onConfirmDiscard,
+                    onDismissDiscard = onDismissDiscard,
                 )
             }
         }
@@ -253,6 +257,53 @@ class ClipLoopUiTest {
 
         composeRule.onNodeWithTag("top_bar_back_button").performClick()
         assertEquals(1, backClicks)
+    }
+
+    @Test
+    fun discardDialog_showsCancelConversionCopyAndHandlesConfirmDismiss() {
+        var confirmed = 0
+        var dismissed = 0
+        setClipLoopContent(
+            state =
+                MainUiState(
+                    stage = ScreenStage.CONVERTING,
+                    metadata = sampleMetadata(id = 17),
+                    pendingConfirmation = DiscardConfirmation.CANCEL_CONVERSION,
+                ),
+            onConfirmDiscard = { confirmed++ },
+            onDismissDiscard = { dismissed++ },
+        )
+
+        composeRule.onNodeWithTag("discard_confirmation_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel conversion?").assertIsDisplayed()
+        composeRule.onNodeWithText("Stop Conversion").performClick()
+        assertEquals(1, confirmed)
+        composeRule.onNodeWithText("Keep Converting").performClick()
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun discardDialog_showsUnsavedResultAndLeaveEditorPrompts() {
+        var activeState by
+            mutableStateOf(
+                MainUiState(
+                    stage = ScreenStage.RESULT,
+                    metadata = sampleMetadata(id = 18),
+                    pendingConfirmation = DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_EDITOR,
+                )
+            )
+        setDynamicClipLoopContent(stateProvider = { activeState }, onNavigateBack = {})
+
+        composeRule.onNodeWithText("Discard unsaved GIF?").assertIsDisplayed()
+        composeRule.runOnIdle {
+            activeState =
+                activeState.copy(
+                    stage = ScreenStage.EDITOR,
+                    pendingConfirmation = DiscardConfirmation.LEAVE_EDITOR,
+                )
+        }
+        composeRule.onNodeWithText("Leave editor?").assertIsDisplayed()
+        composeRule.onNodeWithText("Keep Editing").assertIsDisplayed()
     }
 
     private fun sampleMetadata(id: Int) =

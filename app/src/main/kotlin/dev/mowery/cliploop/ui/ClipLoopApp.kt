@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -127,6 +128,8 @@ fun ClipLoopApp(
     onOpenLicenses: () -> Unit = {},
     onCloseLicenses: () -> Unit = {},
     onNavigateBack: () -> Unit = {},
+    onConfirmDiscard: () -> Unit = {},
+    onDismissDiscard: () -> Unit = {},
 ) {
     if (state.showLicensesPage) {
         OpenSourceLicensesScreen(
@@ -282,6 +285,15 @@ fun ClipLoopApp(
             gplLicenseText = state.gplLicenseText,
             onOpenLicenses = onOpenLicenses,
             onDismiss = onDismissAbout,
+        )
+    }
+
+    state.pendingConfirmation?.let { confirmation ->
+        DiscardProgressDialog(
+            confirmation = confirmation,
+            format = state.result?.format ?: state.settings?.format ?: OutputFormat.GIF,
+            onConfirm = onConfirmDiscard,
+            onDismiss = onDismissDiscard,
         )
     }
 }
@@ -850,6 +862,84 @@ private fun AboutLicenseDialog(
         },
     )
 }
+
+@Composable
+private fun DiscardProgressDialog(
+    confirmation: DiscardConfirmation,
+    format: OutputFormat,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val dialogCopy =
+        when (confirmation) {
+            DiscardConfirmation.CANCEL_CONVERSION ->
+                DiscardDialogCopy(
+                    title = "Cancel conversion?",
+                    body =
+                        "Your ${format.displayName} conversion is still in progress. " +
+                            "Stopping now will discard the unfinished output.",
+                    confirmLabel = "Stop Conversion",
+                    dismissLabel = "Keep Converting",
+                )
+            DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_EDITOR ->
+                DiscardDialogCopy(
+                    title = "Discard unsaved ${format.displayName}?",
+                    body =
+                        "You haven't saved this ${format.displayName} to your gallery yet. " +
+                            "Going back to edit settings will discard it.",
+                    confirmLabel = "Discard",
+                    dismissLabel = "Stay",
+                )
+            DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_HOME ->
+                DiscardDialogCopy(
+                    title = "Discard unsaved ${format.displayName}?",
+                    body =
+                        "You haven't saved this ${format.displayName} to your gallery yet. " +
+                            "Choosing a new video will discard it.",
+                    confirmLabel = "Discard",
+                    dismissLabel = "Stay",
+                )
+            DiscardConfirmation.LEAVE_EDITOR ->
+                DiscardDialogCopy(
+                    title = "Leave editor?",
+                    body =
+                        "Your selected video and trim or encoding changes will be lost if you go back.",
+                    confirmLabel = "Leave",
+                    dismissLabel = "Keep Editing",
+                )
+        }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("discard_confirmation_dialog"),
+        icon = { Icon(imageVector = Icons.Default.WarningAmber, contentDescription = null) },
+        title = { Text(dialogCopy.title) },
+        text = { Text(dialogCopy.body) },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_discard_button"),
+            ) {
+                Text(text = dialogCopy.confirmLabel, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("dismiss_discard_button"),
+            ) {
+                Text(dialogCopy.dismissLabel)
+            }
+        },
+    )
+}
+
+private data class DiscardDialogCopy(
+    val title: String,
+    val body: String,
+    val confirmLabel: String,
+    val dismissLabel: String,
+)
 
 internal fun formatDuration(ms: Long): String {
     val totalTenths = (ms.coerceAtLeast(0L) / 100L)

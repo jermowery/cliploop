@@ -57,6 +57,7 @@ class MainViewModel(
                     errorMessage = null,
                     result = null,
                     savedUri = null,
+                    pendingConfirmation = null,
                 )
             }
             runCatchingStageError(
@@ -65,6 +66,7 @@ class MainViewModel(
                         it.copy(
                             stage = ScreenStage.HOME,
                             errorMessage = msg ?: "Unable to read the selected video.",
+                            pendingConfirmation = null,
                         )
                     }
                 }
@@ -87,6 +89,7 @@ class MainViewModel(
                         result = null,
                         savedUri = null,
                         errorMessage = null,
+                        pendingConfirmation = null,
                     )
                 }
             }
@@ -130,6 +133,7 @@ class MainViewModel(
                     result = null,
                     savedUri = null,
                     errorMessage = null,
+                    pendingConfirmation = null,
                 )
             }
             try {
@@ -140,6 +144,7 @@ class MainViewModel(
                                 stage = ScreenStage.EDITOR,
                                 progress = null,
                                 errorMessage = msg ?: "Conversion failed.",
+                                pendingConfirmation = null,
                             )
                         }
                     }
@@ -159,6 +164,7 @@ class MainViewModel(
                             stage = ScreenStage.RESULT,
                             result = result,
                             progress = null,
+                            pendingConfirmation = null,
                         )
                     }
                 }
@@ -167,6 +173,7 @@ class MainViewModel(
                     it.copy(
                         stage = ScreenStage.EDITOR,
                         progress = null,
+                        pendingConfirmation = null,
                         snackbarMessage = "Conversion cancelled.",
                     )
                 }
@@ -175,8 +182,8 @@ class MainViewModel(
     }
 
     fun cancelConversion() {
-        activeJob?.cancel()
-        activeJob = null
+        if (_uiState.value.stage != ScreenStage.CONVERTING) return
+        _uiState.update { it.copy(pendingConfirmation = DiscardConfirmation.CANCEL_CONVERSION) }
     }
 
     fun saveToGallery() {
@@ -201,6 +208,7 @@ class MainViewModel(
                     it.copy(
                         isSaving = false,
                         savedUri = savedUri,
+                        pendingConfirmation = null,
                         snackbarMessage = "Saved to gallery (${result.format.displayName}).",
                     )
                 }
@@ -209,16 +217,13 @@ class MainViewModel(
     }
 
     fun editAgain() {
-        saveJob?.cancel()
-        saveJob = null
-        _uiState.update {
-            it.copy(
-                stage = ScreenStage.EDITOR,
-                result = null,
-                savedUri = null,
-                isSaving = false,
-                errorMessage = null,
-            )
+        val current = _uiState.value
+        if (current.stage == ScreenStage.RESULT && current.savedUri == null) {
+            _uiState.update {
+                it.copy(pendingConfirmation = DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_EDITOR)
+            }
+        } else {
+            performEditAgain()
         }
     }
 
@@ -229,6 +234,10 @@ class MainViewModel(
     fun navigateBack(): Boolean {
         val current = _uiState.value
         return when {
+            current.pendingConfirmation != null -> {
+                dismissDiscardConfirmation()
+                true
+            }
             current.showLicensesPage -> {
                 closeLicensesPage()
                 true
@@ -254,6 +263,56 @@ class MainViewModel(
     }
 
     fun clearVideo() {
+        val current = _uiState.value
+        when {
+            current.stage == ScreenStage.RESULT && current.savedUri == null ->
+                _uiState.update {
+                    it.copy(
+                        pendingConfirmation = DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_HOME
+                    )
+                }
+            current.stage == ScreenStage.EDITOR && hasModifiedEditorSettings(current) ->
+                _uiState.update { it.copy(pendingConfirmation = DiscardConfirmation.LEAVE_EDITOR) }
+            else -> performClearVideo()
+        }
+    }
+
+    fun confirmDiscard() {
+        val confirmation = _uiState.value.pendingConfirmation ?: return
+        _uiState.update { it.copy(pendingConfirmation = null) }
+        when (confirmation) {
+            DiscardConfirmation.CANCEL_CONVERSION -> performCancelConversion()
+            DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_EDITOR -> performEditAgain()
+            DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_HOME,
+            DiscardConfirmation.LEAVE_EDITOR -> performClearVideo()
+        }
+    }
+
+    fun dismissDiscardConfirmation() {
+        _uiState.update { it.copy(pendingConfirmation = null) }
+    }
+
+    private fun performCancelConversion() {
+        activeJob?.cancel()
+        activeJob = null
+    }
+
+    private fun performEditAgain() {
+        saveJob?.cancel()
+        saveJob = null
+        _uiState.update {
+            it.copy(
+                stage = ScreenStage.EDITOR,
+                result = null,
+                savedUri = null,
+                isSaving = false,
+                errorMessage = null,
+                pendingConfirmation = null,
+            )
+        }
+    }
+
+    private fun performClearVideo() {
         activeJob?.cancel()
         activeJob = null
         saveJob?.cancel()
@@ -265,6 +324,22 @@ class MainViewModel(
                 gplLicenseText = it.gplLicenseText,
                 apacheLicenseText = it.apacheLicenseText,
             )
+        }
+    }
+
+    private fun hasModifiedEditorSettings(state: MainUiState): Boolean {
+        val meta = state.metadata
+        val settings = state.settings
+        return if (meta != null && settings != null) {
+            val baseline =
+                ConversionSettings.defaultsFor(
+                    format = OutputFormat.GIF,
+                    durationMs = meta.durationMs,
+                    hasAudio = meta.hasAudio,
+                )
+            settings != baseline
+        } else {
+            false
         }
     }
 
