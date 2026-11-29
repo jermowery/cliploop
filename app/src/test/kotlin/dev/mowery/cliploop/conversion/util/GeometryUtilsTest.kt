@@ -2,6 +2,7 @@
 
 package dev.mowery.cliploop.conversion.util
 
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,5 +91,20 @@ class GeometryUtilsTest {
         assertTrue(low >= 250_000)
         assertTrue(high <= 8_000_000)
         assertTrue(high > low)
+    }
+
+    @Test
+    fun computeGifFrameDelaysMs_preservesTotalClipDurationAcrossFpsRates() {
+        val durationMs = 5_000L
+        for (fps in listOf(12, 15, 24, 30)) {
+            val frameCount = GeometryUtils.computeSampleTimestampsUs(0L, durationMs, fps).size
+            val delays = GeometryUtils.computeGifFrameDelaysMs(durationMs, frameCount)
+            assertEquals(frameCount, delays.size)
+            assertTrue(delays.all { it >= 20 && it % 10 == 0 })
+            assertTrue(
+                "Total delay ${delays.sum()} ms drifted from $durationMs ms at $fps fps",
+                abs(delays.sum() - durationMs) <= 10L,
+            )
+        }
     }
 }

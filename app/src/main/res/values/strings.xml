@@ -80,7 +80,7 @@
     <string name="section_format_options"><xliff:g id="format" example="GIF">%1$s</xliff:g> Options</string>
     <string name="option_loop_infinitely_title">Loop infinitely</string>
     <string name="option_loop_infinitely_subtitle">Play continuously instead of stopping after 1 loop</string>
-    <string name="option_dithering_title">Ordered dithering</string>
+    <string name="option_dithering_title">Floyd-Steinberg dithering</string>
     <string name="option_dithering_subtitle">Reduces color banding on smooth gradients</string>
     <string name="option_lossless_webp_title">Lossless WebP</string>
     <string name="option_lossless_webp_subtitle">Exact pixel quality with larger file sizes</string>

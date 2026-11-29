@@ -77,6 +77,25 @@ object GeometryUtils {
     }
 
     /**
+     * Distributes [durationMs] across [frameCount] GIF frames in 10 ms centisecond units (minimum
+     * 20 ms per frame so players do not clamp delays to 100 ms) so total playback duration matches
+     * the original clip without cumulative rounding drift.
+     */
+    fun computeGifFrameDelaysMs(durationMs: Long, frameCount: Int): IntArray {
+        require(frameCount > 0) { "frameCount must be positive: $frameCount" }
+        val safeDurationMs = durationMs.coerceAtLeast(20L)
+        var emittedCs = 0
+        return IntArray(frameCount) { index ->
+            val targetEndCs =
+                (((index + 1).toDouble() * safeDurationMs) / (frameCount.toDouble() * 10.0))
+                    .roundToInt()
+            val delayCs = (targetEndCs - emittedCs).coerceAtLeast(2)
+            emittedCs += delayCs
+            delayCs * 10
+        }
+    }
+
+    /**
      * Estimates target WebM video bitrate in bits per second based on resolution, [fps], and
      * [quality] (1..100).
      */

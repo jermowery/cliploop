@@ -22,7 +22,7 @@ design, and keep a minimal native supply-chain footprint (only AndroidX Compose'
    - Never upscale beyond source dimensions.
 
 2. **Animated GIF (`conversion/gif/`)**
-   - `MedianCutQuantizer` & `YuvQuantizer`: uses an exact-palette fast path for `<= 256` colors, subsampled 5-5-5 RGB histogramming, optional ordered 4x4 Bayer dithering, and a fused 1-pass `YUV_420_888` quantizer (`quantizeYuv420Into`).
+   - `MedianCutQuantizer`: uses an exact-palette fast path for `<= 256` colors, 5-5-5 RGB lookup cache, and optional Floyd-Steinberg error-diffusion dithering.
    - `LzwEncoder`: `minCodeSize = 8`, `clearCode = 256`, `eoiCode = 257`, max 12-bit code `4095`. Emit `clearCode` at `4096` and write 255-byte LSB-first sub-blocks terminated by `0x00`.
    - `GifEncoder`: clamp frame delay to `(delayMs / 10).coerceIn(2, 65535)` centiseconds (browsers/players treat `< 2` cs as 100 ms). Omit `NETSCAPE2.0` when `loopCount == 1`.
    - **Validation:** `GifEncoderTest` decodes multi-frame outputs via `javax.imageio.ImageIO`. Also check complex changes with `ffprobe`.

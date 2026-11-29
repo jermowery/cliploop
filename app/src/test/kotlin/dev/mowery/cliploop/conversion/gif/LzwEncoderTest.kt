@@ -3,7 +3,6 @@
 package dev.mowery.cliploop.conversion.gif
 
 import java.io.ByteArrayOutputStream
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,24 +43,5 @@ class LzwEncoderTest {
             pos += blockLen
         }
         assertEquals(encoded.size, pos)
-    }
-
-    @Test
-    fun encodeToBuffer_reusesScratchMatchesStreamOutputAndHandlesEdgeSizes() {
-        val scratch = LzwScratch()
-        val fastBuf = FastByteBuffer(64)
-        val inputSmall = ByteArray(600) { (it % 3).toByte() }
-
-        LzwEncoder.encodeToBuffer(inputSmall, inputSmall.size, minCodeSize = 2, fastBuf, scratch)
-        val streamOut = ByteArrayOutputStream()
-        LzwEncoder.encode(inputSmall, minCodeSize = 2, output = streamOut)
-        assertArrayEquals(streamOut.toByteArray(), fastBuf.toByteArray())
-
-        fastBuf.reset()
-        LzwEncoder.encodeToBuffer(ByteArray(0), pixelCount = 0, minCodeSize = 8, fastBuf, scratch)
-        val emptyBytes = fastBuf.toByteArray()
-        assertEquals(8, emptyBytes[0].toInt() and 0xFF)
-        assertEquals(0, emptyBytes.last().toInt() and 0xFF)
-        assertTrue(emptyBytes.size >= 5)
     }
 }

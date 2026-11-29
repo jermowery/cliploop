@@ -5,12 +5,9 @@ package dev.mowery.cliploop.conversion.android
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
-import androidx.core.graphics.createBitmap
 import dev.mowery.cliploop.R
 import dev.mowery.cliploop.conversion.gif.GifEncoder
-import dev.mowery.cliploop.conversion.gif.GifFrameScratch
 import dev.mowery.cliploop.conversion.util.GeometryUtils
-import dev.mowery.cliploop.conversion.util.YuvConverter
 import dev.mowery.cliploop.conversion.webp.WebpAnimFrame
 import dev.mowery.cliploop.conversion.webp.WebpAnimMuxer
 import dev.mowery.cliploop.model.ConversionProgress
@@ -23,13 +20,10 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** Converts a video described by [VideoMetadata] according to [ConversionSettings]. */
@@ -43,30 +37,12 @@ interface VideoConverter {
 
 /**
  * Pure Kotlin + Android Framework implementation of [VideoConverter]. Produces Animated GIF,
- * Animated WebP, and WebM files inside `cacheDir/converted/` using multi-core pipelined encoding.
+ * Animated WebP, and WebM files inside `cacheDir/converted/`.
  */
 class AndroidVideoConverter(context: Context) : VideoConverter {
 
     private val appContext = context.applicationContext
     private val webmTranscoder = WebmTranscoder(appContext)
-    private val workerCount = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-
-    private class EncodedGifFrame(
-        val index: Int,
-        val bytes: ByteArray,
-    )
-
-    private class WebpJobConfig(
-        val results: Array<WebpAnimFrame?>,
-        val completed: AtomicInteger,
-        val targetWidth: Int,
-        val targetHeight: Int,
-        val compressFormat: Bitmap.CompressFormat,
-        val compressQuality: Int,
-        val frameDurationMs: Int,
-        val total: Int,
-        val onProgress: (ConversionProgress) -> Unit,
-    )
 
     override suspend fun convert(
         metadata: VideoMetadata,
@@ -98,15 +74,6 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
             }
         }
 
-    private class GifJobConfig(
-        val targetWidth: Int,
-        val targetHeight: Int,
-        val delayMs: Int,
-        val dither: Boolean,
-        val total: Int,
-        val onProgress: (ConversionProgress) -> Unit,
-    )
-
     private suspend fun convertToGif(
         metadata: VideoMetadata,
         settings: ConversionSettings,
@@ -121,20 +88,45 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
                     settings.endMs,
                     settings.fps,
                 )
-            val delayMs = (1000.0 / settings.fps.toDouble()).roundToInt().coerceAtLeast(20)
-            val jobConfig =
-                GifJobConfig(
-                    targetWidth = targetWidth,
-                    targetHeight = targetHeight,
-                    delayMs = delayMs,
-                    dither = settings.dither,
-                    total = timestampsUs.size,
-                    onProgress = onProgress,
-                )
+            val clipDurationMs = (settings.endMs - settings.startMs).coerceAtLeast(100L)
+            val frameDelaysMs =
+                GeometryUtils.computeGifFrameDelaysMs(clipDurationMs, timestampsUs.size)
+            val argbPixels = IntArray(targetWidth * targetHeight)
 
             BufferedOutputStream(FileOutputStream(outputFile), 64 * 1024).use { out ->
                 GifEncoder(out, targetWidth, targetHeight, settings.loopCount).use { encoder ->
-                    runGifPipeline(metadata, timestampsUs, jobConfig, encoder)
+                    VideoFrameExtractor.extractFrames(
+                        context = appContext,
+                        uri = metadata.uri,
+                        timestampsUs = timestampsUs,
+                        targetWidth = targetWidth,
+                        targetHeight = targetHeight,
+                    ) { index, total, bitmap ->
+                        currentCoroutineContext().ensureActive()
+                        bitmap.getPixels(
+                            argbPixels,
+                            0,
+                            targetWidth,
+                            0,
+                            0,
+                            targetWidth,
+                            targetHeight,
+                        )
+                        encoder.addFrame(
+                            argbPixels,
+                            targetWidth,
+                            targetHeight,
+                            frameDelaysMs[index],
+                            settings.dither,
+                        )
+                        onProgress(
+                            buildFrameProgress(
+                                index + 1,
+                                total,
+                                R.string.progress_encoding_gif_frame,
+                            )
+                        )
+                    }
                 }
             }
 
@@ -147,120 +139,6 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
                 settings,
             )
         }
-
-    private suspend fun runGifPipeline(
-        metadata: VideoMetadata,
-        timestampsUs: List<Long>,
-        config: GifJobConfig,
-        encoder: GifEncoder,
-    ) = coroutineScope {
-        val pixelCount = config.targetWidth.toLong() * config.targetHeight.toLong()
-        val maxWorkers = if (pixelCount > 2_500_000L) 4 else 6
-        val workers =
-            Runtime.getRuntime()
-                .availableProcessors()
-                .coerceIn(2, maxWorkers)
-                .coerceAtMost(config.total)
-        val yuvPool = YuvPlanePool(maxPooled = workers + 2)
-        val rawFrames = Channel<ExtractedVideoFrame>(capacity = workers)
-        val encodedFrames = Channel<EncodedGifFrame>(capacity = workers * 2)
-        val activeWorkers = AtomicInteger(workers)
-
-        launch {
-            streamFramesToChannel(
-                metadata = metadata,
-                timestampsUs = timestampsUs,
-                targetWidth = config.targetWidth,
-                targetHeight = config.targetHeight,
-                rawFrames = rawFrames,
-                planePool = yuvPool,
-                emitDuplicatesAsMarkers = true,
-            )
-        }
-        repeat(workers) {
-            launch(Dispatchers.Default) {
-                runGifWorker(rawFrames, encodedFrames, activeWorkers, yuvPool, config)
-            }
-        }
-        writeGifFramesInOrder(encodedFrames, encoder, config.total, config.onProgress)
-    }
-
-    private suspend fun runGifWorker(
-        rawFrames: Channel<ExtractedVideoFrame>,
-        encodedFrames: Channel<EncodedGifFrame>,
-        activeWorkers: AtomicInteger,
-        yuvPool: YuvPlanePool,
-        config: GifJobConfig,
-    ) {
-        val gifScratch = GifFrameScratch()
-        try {
-            for (frame in rawFrames) {
-                val bytes =
-                    try {
-                        when {
-                            frame.isDuplicate ->
-                                GifEncoder.encodeDuplicateFrameBytes(config.delayMs)
-                            frame.yuv != null ->
-                                GifEncoder.encodeYuvFrameBytes(
-                                    planes = frame.yuv,
-                                    width = config.targetWidth,
-                                    height = config.targetHeight,
-                                    delayMs = config.delayMs,
-                                    dither = config.dither,
-                                    scratch = gifScratch,
-                                )
-
-                            else ->
-                                GifEncoder.encodeFrameBytes(
-                                    argb = checkNotNull(frame.fallbackArgb),
-                                    width = config.targetWidth,
-                                    height = config.targetHeight,
-                                    delayMs = config.delayMs,
-                                    dither = config.dither,
-                                    scratch = gifScratch,
-                                )
-                        }
-                    } finally {
-                        frame.yuv?.let { yuvPool.release(it) }
-                    }
-                encodedFrames.send(EncodedGifFrame(frame.index, bytes))
-            }
-        } finally {
-            if (activeWorkers.decrementAndGet() == 0) {
-                encodedFrames.close()
-            }
-        }
-    }
-
-    private suspend fun writeGifFramesInOrder(
-        encodedFrames: Channel<EncodedGifFrame>,
-        encoder: GifEncoder,
-        total: Int,
-        onProgress: (ConversionProgress) -> Unit,
-    ) {
-        val pending = HashMap<Int, ByteArray>()
-        var nextWriteIndex = 0
-        for (item in encodedFrames) {
-            pending[item.index] = item.bytes
-            while (pending.containsKey(nextWriteIndex)) {
-                val frameBytes = checkNotNull(pending.remove(nextWriteIndex))
-                encoder.writeEncodedFrame(frameBytes)
-                nextWriteIndex++
-                onProgress(
-                    ConversionProgress(
-                        currentFrame = nextWriteIndex,
-                        totalFrames = total,
-                        statusText =
-                            appContext.getString(
-                                R.string.progress_encoding_gif_frame,
-                                nextWriteIndex,
-                                total,
-                            ),
-                    )
-                )
-            }
-        }
-    }
 
     private suspend fun convertToWebp(
         metadata: VideoMetadata,
@@ -321,125 +199,40 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
         targetHeight: Int,
         onProgress: (ConversionProgress) -> Unit,
     ): List<WebpAnimFrame> {
-        val total = timestampsUs.size
         val frameDurationMs = (1000.0 / settings.fps.toDouble()).roundToInt().coerceAtLeast(16)
         val compressFormat = resolveWebpCompressFormat(settings.losslessWebp)
         val compressQuality = if (settings.losslessWebp) 100 else settings.quality
-        val results = arrayOfNulls<WebpAnimFrame>(total)
-        val completed = AtomicInteger(0)
+        val frames = ArrayList<WebpAnimFrame>(timestampsUs.size)
 
-        val jobConfig =
-            WebpJobConfig(
-                results = results,
-                completed = completed,
-                targetWidth = targetWidth,
-                targetHeight = targetHeight,
-                compressFormat = compressFormat,
-                compressQuality = compressQuality,
-                frameDurationMs = frameDurationMs,
-                total = total,
-                onProgress = onProgress,
-            )
-
-        coroutineScope {
-            val workers = workerCount.coerceAtMost(total)
-            val rawFrames = Channel<ExtractedVideoFrame>(capacity = workers)
-            launch {
-                streamFramesToChannel(metadata, timestampsUs, targetWidth, targetHeight, rawFrames)
+        VideoFrameExtractor.extractFrames(
+            context = appContext,
+            uri = metadata.uri,
+            timestampsUs = timestampsUs,
+            targetWidth = targetWidth,
+            targetHeight = targetHeight,
+        ) { index, total, bitmap ->
+            currentCoroutineContext().ensureActive()
+            val singleFrameOut = ByteArrayOutputStream(32 * 1024)
+            check(bitmap.compress(compressFormat, compressQuality, singleFrameOut)) {
+                "Bitmap.compress failed for WebP frame ${index + 1}"
             }
-            repeat(workers) {
-                launch(Dispatchers.Default) { runWebpWorker(rawFrames, jobConfig) }
-            }
+            val extracted = WebpAnimMuxer.extractFrameBitstream(singleFrameOut.toByteArray())
+            frames.add(WebpAnimFrame(bitstream = extracted, durationMs = frameDurationMs))
+            onProgress(buildFrameProgress(index + 1, total, R.string.progress_encoding_webp_frame))
         }
-
-        return results.map { checkNotNull(it) { "Missing encoded WebP frame" } }
+        return frames
     }
 
-    private suspend fun runWebpWorker(
-        rawFrames: Channel<ExtractedVideoFrame>,
-        config: WebpJobConfig,
-    ) {
-        val w = config.targetWidth
-        val h = config.targetHeight
-        val argbScratch = IntArray(w * h)
-        val bitmap = createBitmap(w, h)
-        val byteOut = ByteArrayOutputStream(32 * 1024)
-        try {
-            for (frame in rawFrames) {
-                val argb = resolveArgb(frame, w, h, argbScratch)
-                bitmap.setPixels(argb, 0, w, 0, 0, w, h)
-                byteOut.reset()
-                check(bitmap.compress(config.compressFormat, config.compressQuality, byteOut)) {
-                    "Bitmap.compress failed for WebP frame ${frame.index + 1}"
-                }
-                val extracted = WebpAnimMuxer.extractFrameBitstream(byteOut.toByteArray())
-                config.results[frame.index] =
-                    WebpAnimFrame(bitstream = extracted, durationMs = config.frameDurationMs)
-                val done = config.completed.incrementAndGet()
-                config.onProgress(
-                    ConversionProgress(
-                        currentFrame = done,
-                        totalFrames = config.total,
-                        statusText =
-                            appContext.getString(
-                                R.string.progress_encoding_webp_frame,
-                                done,
-                                config.total,
-                            ),
-                    )
-                )
-            }
-        } finally {
-            bitmap.recycle()
-        }
-    }
-
-    private suspend fun streamFramesToChannel(
-        metadata: VideoMetadata,
-        timestampsUs: List<Long>,
-        targetWidth: Int,
-        targetHeight: Int,
-        rawFrames: Channel<ExtractedVideoFrame>,
-        planePool: YuvPlanePool? = null,
-        emitDuplicatesAsMarkers: Boolean = false,
-    ) {
-        var completed = false
-        try {
-            VideoFrameExtractor.extractVideoFrames(
-                context = appContext,
-                uri = metadata.uri,
-                timestampsUs = timestampsUs,
-                targetWidth = targetWidth,
-                targetHeight = targetHeight,
-                rotationDegrees = metadata.rotationDegrees,
-                planePool = planePool,
-                emitDuplicatesAsMarkers = emitDuplicatesAsMarkers,
-            ) { frame ->
-                rawFrames.send(frame)
-            }
-            completed = true
-        } finally {
-            rawFrames.close(
-                if (completed) null else CancellationException("Frame extraction aborted")
-            )
-        }
-    }
-
-    private fun resolveArgb(
-        frame: ExtractedVideoFrame,
-        targetWidth: Int,
-        targetHeight: Int,
-        argbScratch: IntArray,
-    ): IntArray =
-        frame.fallbackArgb
-            ?: argbScratch.also { out ->
-                YuvConverter.yuv420ToScaledArgb(
-                    planes = checkNotNull(frame.yuv),
-                    targetWidth = targetWidth,
-                    targetHeight = targetHeight,
-                    outArgb = out,
-                )
-            }
+    private fun buildFrameProgress(
+        currentFrame: Int,
+        totalFrames: Int,
+        statusResId: Int,
+    ): ConversionProgress =
+        ConversionProgress(
+            currentFrame = currentFrame,
+            totalFrames = totalFrames,
+            statusText = appContext.getString(statusResId, currentFrame, totalFrames),
+        )
 
     private fun targetDimensions(
         metadata: VideoMetadata,
