@@ -143,8 +143,9 @@ class ConversionForegroundService : Service() {
     }
 
     private fun promoteToForeground(format: OutputFormat, progress: ConversionProgress) {
-        ServiceCompat.startForeground(
-            this,
+        // Call Framework Service.startForeground directly (API 29+); androidx.core's ServiceCompat
+        // 1.18.0 masks with 0x40000FFF, which zeroes out FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING.
+        startForeground(
             NOTIFICATION_ID_PROGRESS,
             buildProgressNotification(format, progress),
             foregroundServiceType(),
