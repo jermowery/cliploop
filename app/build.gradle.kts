@@ -69,8 +69,8 @@ android {
         applicationId = "dev.mowery.cliploop"
         minSdk = 29
         targetSdk = 36
-        versionCode = providers.gradleProperty("versionCode").map(String::toInt).orElse(10300).get()
-        versionName = providers.gradleProperty("versionName").orElse("1.3.0").get()
+        versionCode = providers.gradleProperty("versionCode").map(String::toInt).orElse(10301).get()
+        versionName = providers.gradleProperty("versionName").orElse("1.3.1").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
