@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.mowery.cliploop.ui.theme
 
 import androidx.compose.material3.Typography
