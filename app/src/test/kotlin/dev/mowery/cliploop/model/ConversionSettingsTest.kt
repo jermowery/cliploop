@@ -4,7 +4,6 @@ package dev.mowery.cliploop.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,23 +14,23 @@ class ConversionSettingsTest {
         val gif =
             ConversionSettings.defaultsFor(OutputFormat.GIF, durationMs = 5_000L, hasAudio = true)
         assertEquals(12, gif.fps)
-        assertNull(gif.maxDimensionPx)
+        assertEquals(480, gif.maxDimensionPx)
         assertEquals(0, gif.loopCount)
 
         val webp =
             ConversionSettings.defaultsFor(OutputFormat.WEBP, durationMs = 5_000L, hasAudio = true)
         assertEquals(15, webp.fps)
-        assertNull(webp.maxDimensionPx)
+        assertEquals(720, webp.maxDimensionPx)
 
         val webmWithAudio =
             ConversionSettings.defaultsFor(OutputFormat.WEBM, durationMs = 5_000L, hasAudio = true)
         assertEquals(24, webmWithAudio.fps)
-        assertNull(webmWithAudio.maxDimensionPx)
+        assertEquals(1080, webmWithAudio.maxDimensionPx)
         assertTrue(webmWithAudio.includeAudio)
 
         val webmNoAudio =
             ConversionSettings.defaultsFor(OutputFormat.WEBM, durationMs = 5_000L, hasAudio = false)
-        assertNull(webmNoAudio.maxDimensionPx)
+        assertEquals(1080, webmNoAudio.maxDimensionPx)
         assertFalse(webmNoAudio.includeAudio)
     }
 

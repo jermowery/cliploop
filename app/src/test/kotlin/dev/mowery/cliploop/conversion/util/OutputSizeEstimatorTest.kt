@@ -42,8 +42,8 @@ class OutputSizeEstimatorTest {
         val meta = sampleMetadata()
         val base = ConversionSettings.defaultsFor(OutputFormat.GIF, meta.durationMs, meta.hasAudio)
 
-        val estOriginal = OutputSizeEstimator.estimate(meta, base)
-        val est480 = OutputSizeEstimator.estimate(meta, base.copy(maxDimensionPx = 480))
+        val estOriginal = OutputSizeEstimator.estimate(meta, base.copy(maxDimensionPx = null))
+        val est480 = OutputSizeEstimator.estimate(meta, base)
         val est360 = OutputSizeEstimator.estimate(meta, base.copy(maxDimensionPx = 360))
         assertTrue(estOriginal.estimatedBytes > est480.estimatedBytes)
         assertTrue(est480.estimatedBytes > est360.estimatedBytes)
@@ -54,10 +54,10 @@ class OutputSizeEstimatorTest {
 
         val estTrimmed =
             OutputSizeEstimator.estimate(meta, base.copy(startMs = 1_000L, endMs = 2_000L))
-        assertTrue(estOriginal.estimatedBytes > estTrimmed.estimatedBytes)
+        assertTrue(est480.estimatedBytes > estTrimmed.estimatedBytes)
 
         val estNoDither = OutputSizeEstimator.estimate(meta, base.copy(dither = false))
-        assertTrue(estOriginal.estimatedBytes > estNoDither.estimatedBytes)
+        assertTrue(est480.estimatedBytes > estNoDither.estimatedBytes)
     }
 
     @Test
@@ -114,6 +114,7 @@ class OutputSizeEstimatorTest {
         val meta = sampleMetadata(durationMs = 0L, width = 640, height = 360, rotationDegrees = 90)
         val settings =
             ConversionSettings.defaultsFor(OutputFormat.GIF, durationMs = 0L, hasAudio = false)
+                .copy(maxDimensionPx = null)
 
         val est = OutputSizeEstimator.estimate(meta, settings)
         assertEquals(360, est.width)

@@ -55,7 +55,7 @@ data class ConversionSettings(
                     ConversionSettings(
                         format = OutputFormat.GIF,
                         fps = 12,
-                        maxDimensionPx = null,
+                        maxDimensionPx = 480,
                         quality = 80,
                         loopCount = 0,
                         startMs = 0L,
@@ -67,7 +67,7 @@ data class ConversionSettings(
                     ConversionSettings(
                         format = OutputFormat.WEBP,
                         fps = 15,
-                        maxDimensionPx = null,
+                        maxDimensionPx = 720,
                         quality = 75,
                         loopCount = 0,
                         startMs = 0L,
@@ -79,7 +79,7 @@ data class ConversionSettings(
                     ConversionSettings(
                         format = OutputFormat.WEBM,
                         fps = 24,
-                        maxDimensionPx = null,
+                        maxDimensionPx = 1080,
                         quality = 75,
                         loopCount = 0,
                         startMs = 0L,

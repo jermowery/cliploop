@@ -137,9 +137,9 @@ class ClipLoopUiTest {
         )
 
         composeRule.onNodeWithText("demo_clip.mp4").assertIsDisplayed()
-        composeRule.onNodeWithText("1280×720").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("480×270").performScrollTo().assertIsDisplayed()
         composeRule
-            .onNodeWithContentDescription("Resolution preset Original")
+            .onNodeWithContentDescription("Resolution preset 480p")
             .performScrollTo()
             .assertIsSelected()
         composeRule.onNodeWithTag("format_WEBP").performScrollTo().performClick()
