@@ -51,7 +51,7 @@
   ./scripts/verify.sh
   ```
 - Robolectric tests (`ClipLoopUiTest`, `ClipLoopAccessibilityTest`, `ShareIntentParserTest`, `MainViewModelTest`, `ConversionForegroundServiceTest`) must keep `@Config(sdk = [35])` (or `[34]`/`[35]`) until Robolectric supports SDK 36 shadow resources. `FrameSamplingPlannerTest` covers pure JVM sample scheduling.
-- Smoke-test hardware `MediaCodec`/`SurfaceTexture` decoding (`SurfaceFrameRenderer`) and foreground-service start/type enforcement (`ConversionForegroundService`) on an Android 15/16 device or emulator whenever modifying those paths, as Robolectric stubs both.
+- `ConversionPipelineE2ETest` + `TestVideoGenerator` (`app/src/androidTest/`) exercise real hardware `MediaCodec` + EGL `SurfaceFrameRenderer` decoding (sparse GOP + 90° rotation) and `ConversionForegroundService` end-to-end on a device or emulator (`./gradlew connectedDebugAndroidTest`), and run automatically on API 35 in GitHub Actions `CI` (`instrumented-e2e`).
 - Never commit `*.jks`, `keystore.properties`, or `*-service-account.json`.
 
 ## Installed Maintainer Skills (`.agents/skills/`)
