@@ -23,6 +23,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -90,6 +91,7 @@ internal fun ConvertingSection(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            ConversionEtaText(progress = progress)
             OutlinedButton(
                 onClick = onCancel,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("cancel_button"),
@@ -135,6 +137,31 @@ internal fun ConvertingSection(
             }
         }
     }
+}
+
+@Composable
+private fun ConversionEtaText(progress: ConversionProgress) {
+    val resources = LocalResources.current
+    val remainingMs = progress.estimatedRemainingMs
+    val visualText =
+        when {
+            remainingMs != null -> formatRemainingTime(resources, remainingMs)
+            progress.totalFrames > 0 && progress.currentFrame >= progress.totalFrames ->
+                stringResource(R.string.eta_finishing)
+            else -> stringResource(R.string.eta_estimating)
+        }
+    val spokenText = remainingMs?.let { formatSpokenRemainingTime(resources, it) }
+    Text(
+        text = visualText,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier =
+            Modifier.testTag("conversion_eta_text").semantics {
+                if (spokenText != null) {
+                    contentDescription = spokenText
+                }
+            },
+    )
 }
 
 private tailrec fun Context.findActivity(): Activity? =

@@ -367,6 +367,117 @@ class ClipLoopUiTest {
             .assertIsDisplayed()
     }
 
+    @Test
+    fun editorScreen_defaultSettings_hidesPlaybackPerformanceWarning() {
+        val metadata = sampleMetadata(id = 101)
+        val defaults =
+            ConversionSettings.defaultsFor(OutputFormat.GIF, metadata.durationMs, metadata.hasAudio)
+        renderClipLoopApp(
+            state =
+                MainUiState(
+                    stage = ScreenStage.EDITOR,
+                    metadata = metadata,
+                    settings = defaults,
+                )
+        )
+
+        composeRule.onNodeWithTag("playback_performance_warning").assertDoesNotExist()
+    }
+
+    @Test
+    fun editorScreen_highQualitySettings_displaysPlaybackPerformanceWarning() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val metadata = sampleMetadata(id = 102)
+        val highQualityGif =
+            ConversionSettings.defaultsFor(OutputFormat.GIF, metadata.durationMs, metadata.hasAudio)
+                .copy(maxDimensionPx = null, fps = 24)
+        renderClipLoopApp(
+            state =
+                MainUiState(
+                    stage = ScreenStage.EDITOR,
+                    metadata = metadata,
+                    settings = highQualityGif,
+                )
+        )
+
+        composeRule
+            .onNodeWithTag("playback_performance_warning")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.warning_high_quality_playback))
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun convertingScreen_withoutEta_showsEstimatingText() {
+        val metadata = sampleMetadata(id = 103)
+        renderClipLoopApp(
+            state =
+                MainUiState(
+                    stage = ScreenStage.CONVERTING,
+                    metadata = metadata,
+                    settings =
+                        ConversionSettings.defaultsFor(
+                            OutputFormat.GIF,
+                            metadata.durationMs,
+                            metadata.hasAudio,
+                        ),
+                    progress = ConversionProgress(1, 10, "Encoding GIF frame 1 of 10"),
+                )
+        )
+
+        composeRule.onNodeWithTag("conversion_eta_text").assertIsDisplayed()
+        composeRule.onNodeWithText("Estimating time remaining…").assertIsDisplayed()
+    }
+
+    @Test
+    fun convertingScreen_withEta_displaysFormattedTimeRemaining() {
+        val metadata = sampleMetadata(id = 104)
+        renderClipLoopApp(
+            state =
+                MainUiState(
+                    stage = ScreenStage.CONVERTING,
+                    metadata = metadata,
+                    settings =
+                        ConversionSettings.defaultsFor(
+                            OutputFormat.GIF,
+                            metadata.durationMs,
+                            metadata.hasAudio,
+                        ),
+                    progress =
+                        ConversionProgress(
+                            currentFrame = 4,
+                            totalFrames = 10,
+                            statusText = "Encoding GIF frame 4 of 10",
+                            estimatedRemainingMs = 75_000L,
+                        ),
+                )
+        )
+
+        composeRule.onNodeWithTag("conversion_eta_text").assertIsDisplayed()
+        composeRule.onNodeWithText("~1m 15s remaining").assertIsDisplayed()
+    }
+
+    @Test
+    fun formattingHelpers_formatRemainingTimeAndSpokenRemainingTime() {
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
+
+        assertEquals("< 1s remaining", formatRemainingTime(resources, 400L))
+        assertEquals("~15s remaining", formatRemainingTime(resources, 15_000L))
+        assertEquals("~2m remaining", formatRemainingTime(resources, 120_000L))
+        assertEquals("~1m 25s remaining", formatRemainingTime(resources, 85_000L))
+
+        assertEquals("Less than 1 second remaining", formatSpokenRemainingTime(resources, 400L))
+        assertEquals("About 15 seconds remaining", formatSpokenRemainingTime(resources, 15_000L))
+        assertEquals("About 2 minutes remaining", formatSpokenRemainingTime(resources, 120_000L))
+        assertEquals(
+            "About 1 minute 25 seconds remaining",
+            formatSpokenRemainingTime(resources, 85_000L),
+        )
+    }
+
     private fun sampleMetadata(
         id: Int,
         displayName: String = "demo_clip.mp4",

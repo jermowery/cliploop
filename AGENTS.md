@@ -34,7 +34,7 @@
   - `model/` — `OutputFormat`, `ConversionSettings`, `VideoMetadata`, `ConversionProgress`, `ConversionResult`, `OpenSourceLicense`.
   - `conversion/gif/` — `MedianCutQuantizer`, `LzwEncoder`, `GifEncoder`.
   - `conversion/webp/` — `WebpAnimMuxer` (RFC 9649).
-  - `conversion/util/` — `GeometryUtils`, `YuvConverter`, `OutputSizeEstimator`, `FrameSamplingPlanner`.
+  - `conversion/util/` — `GeometryUtils`, `YuvConverter`, `OutputSizeEstimator`, `ConversionEtaEstimator`, `FrameSamplingPlanner`.
   - `conversion/android/` — `VideoMetadataExtractor`, `VideoFrameExtractor`, `SurfaceFrameRenderer`, `WebmTranscoder`, `VideoConverter`, `ConversionSessionHost`, `ConversionForegroundService`, `StageErrorHandling`.
   - `storage/` & `intent/` — `MediaStoreSaver`, `ShareHelper`, `ShareIntentParser`.
   - `ui/` — `ClipLoopApp`, `HomeSection`, `EditorSection`, `ConvertingSection`, `ResultSection`, `ClipLoopDialogs`, `ClipLoopFormatting`, `OpenSourceLicensesScreen`, `MainViewModel`, `MainUiState`, `UiText`, `theme/`.

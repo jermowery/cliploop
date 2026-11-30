@@ -14,6 +14,11 @@ private data class DurationParts(
     val tenths: Long,
 )
 
+private data class RemainingTimeParts(
+    val minutes: Long,
+    val seconds: Long,
+)
+
 private fun decomposeDuration(ms: Long): DurationParts {
     val totalTenths = ms.coerceAtLeast(0L) / 100L
     val tenths = totalTenths % 10L
@@ -21,6 +26,14 @@ private fun decomposeDuration(ms: Long): DurationParts {
     val seconds = totalSeconds % 60L
     val minutes = totalSeconds / 60L
     return DurationParts(minutes = minutes, seconds = seconds, tenths = tenths)
+}
+
+private fun decomposeRemainingSeconds(remainingMs: Long): RemainingTimeParts {
+    val totalSeconds = (remainingMs.coerceAtLeast(0L) + 500L) / 1_000L
+    return RemainingTimeParts(
+        minutes = totalSeconds / 60L,
+        seconds = totalSeconds % 60L,
+    )
 }
 
 internal fun formatDuration(
@@ -53,6 +66,66 @@ internal fun formatSpokenDuration(
     } else {
         secondsText
     }
+}
+
+internal fun formatRemainingTime(
+    resources: Resources,
+    remainingMs: Long,
+): String {
+    if (remainingMs < 1_000L) {
+        return resources.getString(R.string.eta_less_than_second)
+    }
+    val parts = decomposeRemainingSeconds(remainingMs)
+    return when {
+        parts.minutes == 0L -> resources.getString(R.string.eta_seconds, parts.seconds)
+        parts.seconds == 0L -> resources.getString(R.string.eta_minutes, parts.minutes)
+        else -> resources.getString(R.string.eta_minutes_seconds, parts.minutes, parts.seconds)
+    }
+}
+
+internal fun formatSpokenRemainingTime(
+    resources: Resources,
+    remainingMs: Long,
+): String {
+    if (remainingMs < 1_000L) {
+        return resources.getString(R.string.cd_eta_less_than_second)
+    }
+    val parts = decomposeRemainingSeconds(remainingMs)
+    val durationText =
+        when {
+            parts.minutes == 0L ->
+                resources.getQuantityString(
+                    R.plurals.eta_spoken_seconds,
+                    parts.seconds.toInt(),
+                    parts.seconds.toInt(),
+                )
+            parts.seconds == 0L ->
+                resources.getQuantityString(
+                    R.plurals.duration_spoken_minutes,
+                    parts.minutes.toInt(),
+                    parts.minutes.toInt(),
+                )
+            else -> {
+                val minutesText =
+                    resources.getQuantityString(
+                        R.plurals.duration_spoken_minutes,
+                        parts.minutes.toInt(),
+                        parts.minutes.toInt(),
+                    )
+                val secondsText =
+                    resources.getQuantityString(
+                        R.plurals.eta_spoken_seconds,
+                        parts.seconds.toInt(),
+                        parts.seconds.toInt(),
+                    )
+                resources.getString(
+                    R.string.duration_spoken_minutes_and_seconds,
+                    minutesText,
+                    secondsText,
+                )
+            }
+        }
+    return resources.getString(R.string.cd_eta_remaining, durationText)
 }
 
 internal fun formatBytes(

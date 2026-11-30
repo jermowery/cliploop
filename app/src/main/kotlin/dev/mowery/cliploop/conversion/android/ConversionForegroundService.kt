@@ -20,9 +20,11 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.mowery.cliploop.MainActivity
 import dev.mowery.cliploop.R
+import dev.mowery.cliploop.conversion.util.ConversionEtaEstimator
 import dev.mowery.cliploop.model.ConversionProgress
 import dev.mowery.cliploop.model.OutputFormat
 import dev.mowery.cliploop.ui.UiText
+import dev.mowery.cliploop.ui.formatRemainingTime
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -109,12 +111,20 @@ class ConversionForegroundService : Service() {
     }
 
     private suspend fun runConversion(request: PendingConversionRequest, startId: Int) {
+        val etaEstimator = ConversionEtaEstimator()
         try {
             runCatchingStageError(onFailure = { markFailed(request.id, it) }) {
                 val result =
                     videoConverter.convert(request.metadata, request.settings) { progress ->
-                        ConversionSessionStore.updateProgress(request.id, progress)
-                        maybeUpdateProgressNotification(request.settings.format, progress)
+                        val remainingMs =
+                            etaEstimator.update(
+                                currentFrame = progress.currentFrame,
+                                totalFrames = progress.totalFrames,
+                                elapsedRealtimeMs = SystemClock.elapsedRealtime(),
+                            )
+                        val enriched = progress.copy(estimatedRemainingMs = remainingMs)
+                        ConversionSessionStore.updateProgress(request.id, enriched)
+                        maybeUpdateProgressNotification(request.settings.format, enriched)
                     }
                 ConversionSessionStore.markCompleted(request.id, result)
                 if (!ConversionSessionStore.isAppInForeground) {
@@ -207,10 +217,22 @@ class ConversionForegroundService : Service() {
         val pct = (progress.fraction * 100).roundToInt().coerceIn(0, 100)
         val statusText =
             progress.statusText.ifBlank { getString(R.string.progress_preparing_frames) }
+        val remainingMs = progress.estimatedRemainingMs
+        val contentText =
+            if (remainingMs != null) {
+                getString(
+                    R.string.converting_progress_status_with_eta,
+                    pct,
+                    formatRemainingTime(resources, remainingMs),
+                    statusText,
+                )
+            } else {
+                getString(R.string.converting_progress_status, pct, statusText)
+            }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(getString(R.string.converting_to_format, format.displayName))
-            .setContentText(getString(R.string.converting_progress_status, pct, statusText))
+            .setContentText(contentText)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setSilent(true)

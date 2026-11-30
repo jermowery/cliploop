@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,10 +48,12 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +75,7 @@ internal fun EditorSection(
     metadata: VideoMetadata,
     thumbnail: Bitmap?,
     settings: ConversionSettings,
+    showPlaybackWarning: Boolean,
     onChangeVideo: () -> Unit,
     onBrowseFiles: () -> Unit,
     onFormatChange: (OutputFormat) -> Unit,
@@ -113,11 +117,44 @@ internal fun EditorSection(
             onSettingsChange = onSettingsChange,
         )
 
+        if (showPlaybackWarning) {
+            PlaybackPerformanceWarningCard()
+        }
+
         Button(
             onClick = onStartConversion,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("convert_button"),
         ) {
             Text(stringResource(R.string.action_convert_to_format, settings.format.displayName))
+        }
+    }
+}
+
+@Composable
+private fun PlaybackPerformanceWarningCard() {
+    val warningCd = stringResource(R.string.cd_high_quality_playback_warning)
+    Card(
+        modifier =
+            Modifier.fillMaxWidth().testTag("playback_performance_warning").semantics {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = warningCd
+            },
+        colors =
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            ),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(imageVector = Icons.Default.WarningAmber, contentDescription = null)
+            Text(
+                text = stringResource(R.string.warning_high_quality_playback),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }

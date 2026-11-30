@@ -8,13 +8,17 @@ import dev.mowery.cliploop.model.VideoMetadata
 import dev.mowery.cliploop.model.WebmCodec
 import kotlin.math.roundToLong
 
-/** Approximate output dimensions, frame count, duration, and file size before encoding. */
+/**
+ * Approximate output dimensions, frame count, duration, file size, and performance advisory before
+ * encoding.
+ */
 data class OutputEstimate(
     val width: Int,
     val height: Int,
     val frameCount: Int,
     val durationMs: Long,
     val estimatedBytes: Long,
+    val hasPlaybackPerformanceWarning: Boolean = false,
 )
 
 /**
@@ -24,6 +28,13 @@ data class OutputEstimate(
 object OutputSizeEstimator {
 
     private const val MIN_ESTIMATED_BYTES = 1_024L
+    private const val GIF_WARN_MAX_DIMENSION = 480
+    private const val GIF_WARN_MAX_FPS = 15
+    private const val WEBP_WARN_MAX_DIMENSION = 720
+    private const val WEBP_WARN_MAX_FPS = 20
+    private const val WEBM_WARN_MAX_DIMENSION = 1080
+    private const val WEBM_WARN_MAX_FPS = 30
+    private const val HIGH_QUALITY_WARN_THRESHOLD = 90
 
     fun estimate(
         metadata: VideoMetadata,
@@ -63,7 +74,32 @@ object OutputSizeEstimator {
             frameCount = frameCount,
             durationMs = durationMs,
             estimatedBytes = estimatedBytes,
+            hasPlaybackPerformanceWarning = hasPlaybackPerformanceWarning(valid, outW, outH),
         )
+    }
+
+    private fun hasPlaybackPerformanceWarning(
+        settings: ConversionSettings,
+        width: Int,
+        height: Int,
+    ): Boolean {
+        val maxDim = maxOf(width, height)
+        return when (settings.format) {
+            OutputFormat.GIF -> maxDim > GIF_WARN_MAX_DIMENSION || settings.fps > GIF_WARN_MAX_FPS
+
+            OutputFormat.WEBP -> {
+                val highResOrFps =
+                    maxDim > WEBP_WARN_MAX_DIMENSION || settings.fps > WEBP_WARN_MAX_FPS
+                val highQuality =
+                    settings.losslessWebp || settings.quality >= HIGH_QUALITY_WARN_THRESHOLD
+                highResOrFps || highQuality
+            }
+
+            OutputFormat.WEBM ->
+                maxDim > WEBM_WARN_MAX_DIMENSION ||
+                    settings.fps > WEBM_WARN_MAX_FPS ||
+                    settings.quality >= HIGH_QUALITY_WARN_THRESHOLD
+        }
     }
 
     private fun estimateBytesForFormat(

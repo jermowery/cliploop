@@ -7,6 +7,7 @@ data class ConversionProgress(
     val currentFrame: Int,
     val totalFrames: Int,
     val statusText: String,
+    val estimatedRemainingMs: Long? = null,
 ) {
     /** Normalized completion fraction in `0f..1f`. */
     val fraction: Float

@@ -91,6 +91,8 @@
     <string name="option_include_audio_title">Include audio</string>
     <string name="option_include_audio_subtitle">Keep audio track in WebM when supported</string>
     <string name="option_no_audio_subtitle">Source video has no audio track</string>
+    <string name="warning_high_quality_playback">High resolution, frame rate, or quality settings create larger files that may stutter or play back slowly in some apps.</string>
+    <string name="cd_high_quality_playback_warning">Warning: High resolution, frame rate, or quality settings create larger files that may stutter or play back slowly in some apps.</string>
     <string name="action_convert_to_format">Convert to <xliff:g id="format" example="GIF">%1$s</xliff:g></string>
 
     <!-- Estimated output bar -->
@@ -103,6 +105,19 @@
     <string name="converting_to_format">Converting to <xliff:g id="format" example="GIF">%1$s</xliff:g></string>
     <string name="cd_conversion_progress">Conversion progress</string>
     <string name="converting_progress_status"><xliff:g id="percent" example="42">%1$d</xliff:g>%% · <xliff:g id="status" example="Encoding GIF frame 5 of 12">%2$s</xliff:g></string>
+    <string name="converting_progress_status_with_eta"><xliff:g id="percent" example="42">%1$d</xliff:g>%% · <xliff:g id="eta" example="~14s remaining">%2$s</xliff:g> · <xliff:g id="status" example="Encoding GIF frame 5 of 12">%3$s</xliff:g></string>
+    <string name="eta_estimating">Estimating time remaining…</string>
+    <string name="eta_finishing">Finishing up…</string>
+    <string name="eta_less_than_second">&lt; 1s remaining</string>
+    <string name="cd_eta_less_than_second" tools:ignore="PluralsCandidate">Less than 1 second remaining</string>
+    <string name="eta_seconds">~<xliff:g id="seconds" example="15">%1$d</xliff:g>s remaining</string>
+    <string name="eta_minutes">~<xliff:g id="minutes" example="2">%1$d</xliff:g>m remaining</string>
+    <string name="eta_minutes_seconds">~<xliff:g id="minutes" example="1">%1$d</xliff:g>m <xliff:g id="seconds" example="25">%2$d</xliff:g>s remaining</string>
+    <plurals name="eta_spoken_seconds">
+        <item quantity="one"><xliff:g id="seconds" example="1">%1$d</xliff:g> second</item>
+        <item quantity="other"><xliff:g id="seconds" example="15">%1$d</xliff:g> seconds</item>
+    </plurals>
+    <string name="cd_eta_remaining">About <xliff:g id="duration" example="15 seconds">%1$s</xliff:g> remaining</string>
     <string name="action_cancel">Cancel</string>
     <string name="progress_converting">Converting…</string>
     <string name="progress_preparing_frames">Preparing frames…</string>

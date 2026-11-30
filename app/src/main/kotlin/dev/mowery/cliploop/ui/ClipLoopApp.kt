@@ -110,6 +110,13 @@ fun ClipLoopApp(
         }
     }
 
+    val editorEstimate =
+        if (state.stage == ScreenStage.EDITOR && state.metadata != null && state.settings != null) {
+            OutputSizeEstimator.estimate(state.metadata, state.settings)
+        } else {
+            null
+        }
+
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -159,14 +166,7 @@ fun ClipLoopApp(
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            if (
-                state.stage == ScreenStage.EDITOR &&
-                    state.metadata != null &&
-                    state.settings != null
-            ) {
-                val estimate = OutputSizeEstimator.estimate(state.metadata, state.settings)
-                EstimatedOutputBar(estimate = estimate)
-            }
+            editorEstimate?.let { estimate -> EstimatedOutputBar(estimate = estimate) }
         },
     ) { innerPadding ->
         Box(
@@ -203,6 +203,8 @@ fun ClipLoopApp(
                                 metadata = metadata,
                                 thumbnail = state.previewThumbnail,
                                 settings = settings,
+                                showPlaybackWarning =
+                                    editorEstimate?.hasPlaybackPerformanceWarning == true,
                                 onChangeVideo = onPickFromPhotos,
                                 onBrowseFiles = onBrowseFiles,
                                 onFormatChange = onFormatChange,

@@ -8,6 +8,7 @@ import dev.mowery.cliploop.model.OutputFormat
 import dev.mowery.cliploop.model.VideoMetadata
 import dev.mowery.cliploop.model.WebmCodec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -121,5 +122,80 @@ class OutputSizeEstimatorTest {
         assertEquals(640, est.height)
         assertEquals(1, est.frameCount)
         assertTrue(est.estimatedBytes >= 1_024L)
+    }
+
+    @Test
+    fun defaultSettings_doNotTriggerPlaybackPerformanceWarning() {
+        val meta = sampleMetadata(width = 1920, height = 1080, hasAudio = true)
+
+        val gifEstimate =
+            OutputSizeEstimator.estimate(
+                meta,
+                ConversionSettings.defaultsFor(OutputFormat.GIF, meta.durationMs, meta.hasAudio),
+            )
+        val webpEstimate =
+            OutputSizeEstimator.estimate(
+                meta,
+                ConversionSettings.defaultsFor(OutputFormat.WEBP, meta.durationMs, meta.hasAudio),
+            )
+        val webmEstimate =
+            OutputSizeEstimator.estimate(
+                meta,
+                ConversionSettings.defaultsFor(OutputFormat.WEBM, meta.durationMs, meta.hasAudio),
+            )
+
+        assertFalse(gifEstimate.hasPlaybackPerformanceWarning)
+        assertFalse(webpEstimate.hasPlaybackPerformanceWarning)
+        assertFalse(webmEstimate.hasPlaybackPerformanceWarning)
+    }
+
+    @Test
+    fun gifHighResolutionOrHighFps_triggersPlaybackPerformanceWarning() {
+        val meta = sampleMetadata(width = 1920, height = 1080)
+        val defaults = ConversionSettings.defaultsFor(OutputFormat.GIF, meta.durationMs, false)
+
+        val highRes = OutputSizeEstimator.estimate(meta, defaults.copy(maxDimensionPx = 720))
+        val highFps = OutputSizeEstimator.estimate(meta, defaults.copy(fps = 24))
+
+        assertTrue(highRes.hasPlaybackPerformanceWarning)
+        assertTrue(highFps.hasPlaybackPerformanceWarning)
+    }
+
+    @Test
+    fun gifOriginalOnSmallSource_doesNotTriggerPlaybackPerformanceWarning() {
+        val smallMeta = sampleMetadata(width = 320, height = 240)
+        val originalSmallGif =
+            ConversionSettings.defaultsFor(OutputFormat.GIF, smallMeta.durationMs, false)
+                .copy(maxDimensionPx = null, fps = 12)
+
+        val estimate = OutputSizeEstimator.estimate(smallMeta, originalSmallGif)
+
+        assertFalse(estimate.hasPlaybackPerformanceWarning)
+    }
+
+    @Test
+    fun webpLosslessHighQualityOrHighRes_triggersPlaybackPerformanceWarning() {
+        val meta = sampleMetadata(width = 1920, height = 1080)
+        val defaults = ConversionSettings.defaultsFor(OutputFormat.WEBP, meta.durationMs, false)
+
+        val lossless = OutputSizeEstimator.estimate(meta, defaults.copy(losslessWebp = true))
+        val highQuality = OutputSizeEstimator.estimate(meta, defaults.copy(quality = 90))
+        val highRes = OutputSizeEstimator.estimate(meta, defaults.copy(maxDimensionPx = 1080))
+
+        assertTrue(lossless.hasPlaybackPerformanceWarning)
+        assertTrue(highQuality.hasPlaybackPerformanceWarning)
+        assertTrue(highRes.hasPlaybackPerformanceWarning)
+    }
+
+    @Test
+    fun webmHighFpsOrHighQuality_triggersPlaybackPerformanceWarning() {
+        val meta = sampleMetadata(width = 1920, height = 1080, hasAudio = true)
+        val defaults = ConversionSettings.defaultsFor(OutputFormat.WEBM, meta.durationMs, true)
+
+        val highFps = OutputSizeEstimator.estimate(meta, defaults.copy(fps = 60))
+        val highQuality = OutputSizeEstimator.estimate(meta, defaults.copy(quality = 90))
+
+        assertTrue(highFps.hasPlaybackPerformanceWarning)
+        assertTrue(highQuality.hasPlaybackPerformanceWarning)
     }
 }
