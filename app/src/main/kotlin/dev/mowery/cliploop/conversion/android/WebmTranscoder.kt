@@ -420,7 +420,7 @@ class WebmTranscoder(context: Context) {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(appContext, metadata.uri, null)
-            val audioTrack = findFirstAudioTrack(extractor)
+            val audioTrack = extractor.findFirstTrackByMimePrefix("audio/")
             val srcFormat = audioTrack?.let { extractor.getTrackFormat(it) }
             val srcMime = srcFormat?.getString(MediaFormat.KEY_MIME)
 
@@ -442,12 +442,6 @@ class WebmTranscoder(context: Context) {
             runCatching { extractor.release() }
         }
     }
-
-    private fun findFirstAudioTrack(extractor: MediaExtractor): Int? =
-        (0 until extractor.trackCount).firstOrNull { index ->
-            val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)
-            mime?.startsWith("audio/") == true
-        }
 
     private suspend fun passthroughAudio(
         extractor: MediaExtractor,

@@ -338,15 +338,15 @@ private fun TrimClipCard(
             )
             // Accessible discrete trim controls for Switch Access, Voice Access, and TalkBack
             // users.
-            val trimStartDecCd = stringResource(R.string.cd_trim_start_dec)
-            val trimStartIncCd = stringResource(R.string.cd_trim_start_inc)
-            val trimEndDecCd = stringResource(R.string.cd_trim_end_dec)
-            val trimEndIncCd = stringResource(R.string.cd_trim_end_inc)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                OutlinedButton(
+                TrimStepButton(
+                    label = stringResource(R.string.action_trim_start_dec),
+                    contentDescription = stringResource(R.string.cd_trim_start_dec),
+                    testTag = "trim_start_dec",
+                    enabled = settings.startMs > 0L,
                     onClick = {
                         onSettingsChange(
                             settings.copy(
@@ -354,15 +354,12 @@ private fun TrimClipCard(
                             )
                         )
                     },
-                    enabled = settings.startMs > 0L,
-                    modifier =
-                        Modifier.heightIn(min = 48.dp).testTag("trim_start_dec").semantics {
-                            contentDescription = trimStartDecCd
-                        },
-                ) {
-                    Text(stringResource(R.string.action_trim_start_dec))
-                }
-                OutlinedButton(
+                )
+                TrimStepButton(
+                    label = stringResource(R.string.action_trim_start_inc),
+                    contentDescription = stringResource(R.string.cd_trim_start_inc),
+                    testTag = "trim_start_inc",
+                    enabled = settings.startMs + 100L < settings.endMs,
                     onClick = {
                         val maxStart = (settings.endMs - 100L).coerceAtLeast(0L)
                         onSettingsChange(
@@ -371,15 +368,12 @@ private fun TrimClipCard(
                             )
                         )
                     },
-                    enabled = settings.startMs + 100L < settings.endMs,
-                    modifier =
-                        Modifier.heightIn(min = 48.dp).testTag("trim_start_inc").semantics {
-                            contentDescription = trimStartIncCd
-                        },
-                ) {
-                    Text(stringResource(R.string.action_trim_start_inc))
-                }
-                OutlinedButton(
+                )
+                TrimStepButton(
+                    label = stringResource(R.string.action_trim_end_dec),
+                    contentDescription = stringResource(R.string.cd_trim_end_dec),
+                    testTag = "trim_end_dec",
+                    enabled = settings.endMs - 100L > settings.startMs,
                     onClick = {
                         val minEnd = (settings.startMs + 100L).coerceAtMost(durationMs)
                         onSettingsChange(
@@ -388,15 +382,12 @@ private fun TrimClipCard(
                             )
                         )
                     },
-                    enabled = settings.endMs - 100L > settings.startMs,
-                    modifier =
-                        Modifier.heightIn(min = 48.dp).testTag("trim_end_dec").semantics {
-                            contentDescription = trimEndDecCd
-                        },
-                ) {
-                    Text(stringResource(R.string.action_trim_end_dec))
-                }
-                OutlinedButton(
+                )
+                TrimStepButton(
+                    label = stringResource(R.string.action_trim_end_inc),
+                    contentDescription = stringResource(R.string.cd_trim_end_inc),
+                    testTag = "trim_end_inc",
+                    enabled = settings.endMs < durationMs,
                     onClick = {
                         onSettingsChange(
                             settings.copy(
@@ -404,16 +395,29 @@ private fun TrimClipCard(
                             )
                         )
                     },
-                    enabled = settings.endMs < durationMs,
-                    modifier =
-                        Modifier.heightIn(min = 48.dp).testTag("trim_end_inc").semantics {
-                            contentDescription = trimEndIncCd
-                        },
-                ) {
-                    Text(stringResource(R.string.action_trim_end_inc))
-                }
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun TrimStepButton(
+    label: String,
+    contentDescription: String,
+    testTag: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier =
+            Modifier.heightIn(min = 48.dp).testTag(testTag).semantics {
+                this.contentDescription = contentDescription
+            },
+    ) {
+        Text(label)
     }
 }
 

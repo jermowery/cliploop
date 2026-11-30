@@ -23,7 +23,6 @@ import dev.mowery.cliploop.R
 import dev.mowery.cliploop.model.ConversionProgress
 import dev.mowery.cliploop.model.OutputFormat
 import dev.mowery.cliploop.ui.UiText
-import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -61,7 +60,10 @@ class ConversionForegroundService : Service() {
                 val running =
                     ConversionSessionStore.snapshot.value as? ActiveConversionSnapshot.Running
                 if (running != null) {
-                    notifyProgressIfPermitted(running.settings.format, running.progress)
+                    notifyIfPermitted(
+                        NOTIFICATION_ID_PROGRESS,
+                        buildProgressNotification(running.settings.format, running.progress),
+                    )
                 } else {
                     stopForegroundAndSelf(startId)
                 }
@@ -108,27 +110,22 @@ class ConversionForegroundService : Service() {
 
     private suspend fun runConversion(request: PendingConversionRequest, startId: Int) {
         try {
-            val result =
-                videoConverter.convert(request.metadata, request.settings) { progress ->
-                    ConversionSessionStore.updateProgress(request.id, progress)
-                    maybeUpdateProgressNotification(request.settings.format, progress)
+            runCatchingStageError(onFailure = { markFailed(request.id, it) }) {
+                val result =
+                    videoConverter.convert(request.metadata, request.settings) { progress ->
+                        ConversionSessionStore.updateProgress(request.id, progress)
+                        maybeUpdateProgressNotification(request.settings.format, progress)
+                    }
+                ConversionSessionStore.markCompleted(request.id, result)
+                if (!ConversionSessionStore.isAppInForeground) {
+                    notifyIfPermitted(
+                        NOTIFICATION_ID_COMPLETE,
+                        buildCompletionNotification(request.settings.format),
+                    )
                 }
-            ConversionSessionStore.markCompleted(request.id, result)
-            if (!ConversionSessionStore.isAppInForeground) {
-                notifyCompletionIfPermitted(request.settings.format)
             }
         } catch (_: CancellationException) {
             ConversionSessionStore.markCancelled(request.id)
-        } catch (e: IOException) {
-            markFailed(request.id, e.message)
-        } catch (e: IllegalStateException) {
-            markFailed(request.id, e.message)
-        } catch (e: IllegalArgumentException) {
-            markFailed(request.id, e.message)
-        } catch (e: SecurityException) {
-            markFailed(request.id, e.message)
-        } catch (e: UnsupportedOperationException) {
-            markFailed(request.id, e.message)
         } finally {
             ConversionSessionStore.clearJob(request.id)
             stopForegroundAndSelf(startId)
@@ -172,36 +169,22 @@ class ConversionForegroundService : Service() {
     ) {
         val pct = (progress.fraction * 100).roundToInt().coerceIn(0, 100)
         val now = SystemClock.elapsedRealtime()
-        if (pct == lastNotifiedPercent && now - lastNotificationUpdateMs < PROGRESS_INTERVAL_MS) {
-            return
-        }
-        if (now - lastNotificationUpdateMs < PROGRESS_INTERVAL_MS && pct < 100) {
+        val throttled = now - lastNotificationUpdateMs < PROGRESS_INTERVAL_MS
+        if (throttled && (pct == lastNotifiedPercent || pct < 100)) {
             return
         }
         lastNotificationUpdateMs = now
         lastNotifiedPercent = pct
-        notifyProgressIfPermitted(format, progress)
+        notifyIfPermitted(NOTIFICATION_ID_PROGRESS, buildProgressNotification(format, progress))
     }
 
-    private fun notifyProgressIfPermitted(format: OutputFormat, progress: ConversionProgress) {
+    private fun notifyIfPermitted(notificationId: Int, notification: Notification) {
         if (
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED
         ) {
-            NotificationManagerCompat.from(this)
-                .notify(NOTIFICATION_ID_PROGRESS, buildProgressNotification(format, progress))
-        }
-    }
-
-    private fun notifyCompletionIfPermitted(format: OutputFormat) {
-        if (
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
-                    PackageManager.PERMISSION_GRANTED
-        ) {
-            NotificationManagerCompat.from(this)
-                .notify(NOTIFICATION_ID_COMPLETE, buildCompletionNotification(format))
+            NotificationManagerCompat.from(this).notify(notificationId, notification)
         }
     }
 

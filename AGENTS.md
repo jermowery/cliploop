@@ -35,9 +35,9 @@
   - `conversion/gif/` — `MedianCutQuantizer`, `LzwEncoder`, `GifEncoder`.
   - `conversion/webp/` — `WebpAnimMuxer` (RFC 9649).
   - `conversion/util/` — `GeometryUtils`, `YuvConverter`, `OutputSizeEstimator`, `FrameSamplingPlanner`.
-  - `conversion/android/` — `VideoMetadataExtractor`, `VideoFrameExtractor`, `SurfaceFrameRenderer`, `WebmTranscoder`, `VideoConverter`, `ConversionSessionHost`, `ConversionForegroundService`.
+  - `conversion/android/` — `VideoMetadataExtractor`, `VideoFrameExtractor`, `SurfaceFrameRenderer`, `WebmTranscoder`, `VideoConverter`, `ConversionSessionHost`, `ConversionForegroundService`, `StageErrorHandling`.
   - `storage/` & `intent/` — `MediaStoreSaver`, `ShareHelper`, `ShareIntentParser`.
-  - `ui/` — `ClipLoopApp`, `EditorSection`, `OpenSourceLicensesScreen`, `MainViewModel`, `MainUiState`, `UiText`, `theme/`.
+  - `ui/` — `ClipLoopApp`, `HomeSection`, `EditorSection`, `ConvertingSection`, `ResultSection`, `ClipLoopDialogs`, `ClipLoopFormatting`, `OpenSourceLicensesScreen`, `MainViewModel`, `MainUiState`, `UiText`, `theme/`.
 - `config/detekt/detekt.yml` — Detekt + Compose rules configuration.
 - `fastlane/metadata/android/en-US/` & `distribution/whatsnew/` — Play Store listing text, graphics, and release notes.
 - `scripts/` — `format.sh`, `verify.sh`, `check-hardcoded-strings.py`, `sync-play-listing.py`, `generate-keystore.sh`.

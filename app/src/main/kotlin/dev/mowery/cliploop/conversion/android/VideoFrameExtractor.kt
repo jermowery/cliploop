@@ -211,7 +211,7 @@ internal class MediaCodecSurfaceExtractor(
     }
 
     private fun prepareVideoTrack(extractor: MediaExtractor): Pair<MediaFormat, String>? {
-        val videoTrack = findFirstVideoTrack(extractor)
+        val videoTrack = extractor.findFirstTrackByMimePrefix("video/")
         val trackFormat = videoTrack?.let { extractor.getTrackFormat(it) }
         val mime = trackFormat?.getString(MediaFormat.KEY_MIME)
         val isHdr = trackFormat?.let(::isHdrTransfer) == true
@@ -371,12 +371,6 @@ internal class MediaCodecSurfaceExtractor(
             transfer == MediaFormat.COLOR_TRANSFER_HLG
     }
 
-    private fun findFirstVideoTrack(extractor: MediaExtractor): Int? =
-        (0 until extractor.trackCount).firstOrNull { idx ->
-            extractor.getTrackFormat(idx).getString(MediaFormat.KEY_MIME)?.startsWith("video/") ==
-                true
-        }
-
     private companion object {
         private const val DEQUEUE_TIMEOUT_US = 2_000L
         private const val EOS_DEQUEUE_TIMEOUT_US = 10_000L
@@ -384,3 +378,8 @@ internal class MediaCodecSurfaceExtractor(
         private const val MAX_IDLE_OUTPUT_POLLS = 2_000
     }
 }
+
+internal fun MediaExtractor.findFirstTrackByMimePrefix(prefix: String): Int? =
+    (0 until trackCount).firstOrNull { index ->
+        getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true
+    }

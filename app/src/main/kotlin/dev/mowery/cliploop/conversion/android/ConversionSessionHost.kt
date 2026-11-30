@@ -156,47 +156,45 @@ object ConversionSessionStore {
     }
 
     internal fun markCompleted(id: Long, result: ConversionResult) {
-        synchronized(lock) {
-            val current = _snapshot.value
-            if (current is ActiveConversionSnapshot.Running && current.id == id) {
-                _snapshot.value =
-                    ActiveConversionSnapshot.Completed(
-                        id = id,
-                        metadata = current.metadata,
-                        settings = current.settings,
-                        result = result,
-                    )
-                activeJob = null
-            }
+        completeRunning(id) { current ->
+            ActiveConversionSnapshot.Completed(
+                id = id,
+                metadata = current.metadata,
+                settings = current.settings,
+                result = result,
+            )
         }
     }
 
     internal fun markCancelled(id: Long) {
-        synchronized(lock) {
-            val current = _snapshot.value
-            if (current is ActiveConversionSnapshot.Running && current.id == id) {
-                _snapshot.value =
-                    ActiveConversionSnapshot.Cancelled(
-                        id = id,
-                        metadata = current.metadata,
-                        settings = current.settings,
-                    )
-                activeJob = null
-            }
+        completeRunning(id) { current ->
+            ActiveConversionSnapshot.Cancelled(
+                id = id,
+                metadata = current.metadata,
+                settings = current.settings,
+            )
         }
     }
 
     internal fun markFailed(id: Long, message: UiText) {
+        completeRunning(id) { current ->
+            ActiveConversionSnapshot.Failed(
+                id = id,
+                metadata = current.metadata,
+                settings = current.settings,
+                message = message,
+            )
+        }
+    }
+
+    private inline fun completeRunning(
+        id: Long,
+        next: (ActiveConversionSnapshot.Running) -> ActiveConversionSnapshot,
+    ) {
         synchronized(lock) {
             val current = _snapshot.value
             if (current is ActiveConversionSnapshot.Running && current.id == id) {
-                _snapshot.value =
-                    ActiveConversionSnapshot.Failed(
-                        id = id,
-                        metadata = current.metadata,
-                        settings = current.settings,
-                        message = message,
-                    )
+                _snapshot.value = next(current)
                 activeJob = null
             }
         }
@@ -242,16 +240,17 @@ class ServiceConversionHost(context: Context) : ConversionHost {
         try {
             ContextCompat.startForegroundService(appContext, intent)
         } catch (e: IllegalStateException) {
-            ConversionSessionStore.markFailed(
-                requestId,
-                UiText.fromMessageOrResource(e.message, R.string.error_conversion_failed),
-            )
+            failStart(requestId, e.message)
         } catch (e: SecurityException) {
-            ConversionSessionStore.markFailed(
-                requestId,
-                UiText.fromMessageOrResource(e.message, R.string.error_conversion_failed),
-            )
+            failStart(requestId, e.message)
         }
+    }
+
+    private fun failStart(requestId: Long, message: String?) {
+        ConversionSessionStore.markFailed(
+            requestId,
+            UiText.fromMessageOrResource(message, R.string.error_conversion_failed),
+        )
     }
 
     override fun cancelConversion() {

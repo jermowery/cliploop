@@ -25,6 +25,7 @@ import dev.mowery.cliploop.conversion.android.ServiceConversionHost
 import dev.mowery.cliploop.conversion.android.VideoFrameExtractor
 import dev.mowery.cliploop.model.ConversionSettings
 import dev.mowery.cliploop.model.OutputFormat
+import dev.mowery.cliploop.model.VideoMetadata
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -202,55 +203,36 @@ class ConversionPipelineE2ETest {
     }
 
     @Test
-    fun foregroundService_convertsSparseGopVideoToGifAndWebp() = runBlocking {
+    fun foregroundService_convertsSparseGopVideoToGif() = runBlocking {
         val context = targetContext()
-        val videoFile = createTempVideoFile("e2e_fgs_input.mp4")
+        val videoFile = createTempVideoFile("e2e_fgs_gif.mp4")
         generateColorSweepVideo(videoFile)
-        val uri = contentUriFor(videoFile)
-        val metadata = AndroidVideoMetadataSource(context).extractMetadata(uri)
+        val metadata = AndroidVideoMetadataSource(context).extractMetadata(contentUriFor(videoFile))
 
-        ActivityScenario.launch(MainActivity::class.java).use {
-            val host = ServiceConversionHost(context)
+        val outFile = runForegroundConversion(context, metadata, OutputFormat.GIF)
 
-            for (format in listOf(OutputFormat.GIF, OutputFormat.WEBP)) {
-                val settings =
-                    ConversionSettings.defaultsFor(
-                            format = format,
-                            durationMs = metadata.durationMs,
-                            hasAudio = metadata.hasAudio,
-                        )
-                        .copy(maxDimensionPx = 240, fps = 8)
+        assertTrue("GIF output missing or empty", outFile.length() > 0L)
+        val header = outFile.inputStream().use { it.readNBytes(6) }
+        assertEquals("GIF89a", String(header, Charsets.US_ASCII))
+        val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(outFile))
+        assertTrue(drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0)
+    }
 
-                host.startConversion(metadata, settings)
-                val terminal =
-                    withTimeout(30_000L) {
-                        host.snapshot.first {
-                            it is ActiveConversionSnapshot.Completed ||
-                                it is ActiveConversionSnapshot.Failed ||
-                                it is ActiveConversionSnapshot.Cancelled
-                        }
-                    }
-                if (terminal !is ActiveConversionSnapshot.Completed) {
-                    throw AssertionError("Expected Completed for $format, got $terminal")
-                }
+    @Test
+    fun foregroundService_convertsSparseGopVideoToWebp() = runBlocking {
+        val context = targetContext()
+        val videoFile = createTempVideoFile("e2e_fgs_webp.mp4")
+        generateColorSweepVideo(videoFile)
+        val metadata = AndroidVideoMetadataSource(context).extractMetadata(contentUriFor(videoFile))
 
-                val outFile = terminal.result.file
-                createdFiles += outFile
-                assertTrue("${format.name} output missing or empty", outFile.length() > 0L)
+        val outFile = runForegroundConversion(context, metadata, OutputFormat.WEBP)
 
-                val header = outFile.inputStream().use { it.readNBytes(12) }
-                if (format == OutputFormat.GIF) {
-                    assertEquals("GIF89a", String(header, 0, 6, Charsets.US_ASCII))
-                } else {
-                    assertEquals("RIFF", String(header, 0, 4, Charsets.US_ASCII))
-                    assertEquals("WEBP", String(header, 8, 4, Charsets.US_ASCII))
-                }
-
-                val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(outFile))
-                assertTrue(drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0)
-                host.clearTerminal()
-            }
-        }
+        assertTrue("WEBP output missing or empty", outFile.length() > 0L)
+        val header = outFile.inputStream().use { it.readNBytes(12) }
+        assertEquals("RIFF", String(header, 0, 4, Charsets.US_ASCII))
+        assertEquals("WEBP", String(header, 8, 4, Charsets.US_ASCII))
+        val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(outFile))
+        assertTrue(drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0)
     }
 
     @Test
@@ -282,6 +264,40 @@ class ConversionPipelineE2ETest {
             composeRule.onNodeWithTag("save_button").assertIsDisplayed()
             composeRule.onNodeWithTag("share_button").assertIsDisplayed()
         }
+    }
+
+    private suspend fun runForegroundConversion(
+        context: Context,
+        metadata: VideoMetadata,
+        format: OutputFormat,
+    ): File {
+        var outFile: File? = null
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val host = ServiceConversionHost(context)
+            val settings =
+                ConversionSettings.defaultsFor(
+                        format = format,
+                        durationMs = metadata.durationMs,
+                        hasAudio = metadata.hasAudio,
+                    )
+                    .copy(maxDimensionPx = 240, fps = 8)
+
+            host.startConversion(metadata, settings)
+            val terminal =
+                withTimeout(30_000L) {
+                    host.snapshot.first {
+                        it is ActiveConversionSnapshot.Completed ||
+                            it is ActiveConversionSnapshot.Failed ||
+                            it is ActiveConversionSnapshot.Cancelled
+                    }
+                }
+            host.clearTerminal()
+            check(terminal is ActiveConversionSnapshot.Completed) {
+                "Expected Completed for $format, got $terminal"
+            }
+            outFile = terminal.result.file.also { createdFiles += it }
+        }
+        return checkNotNull(outFile)
     }
 
     private fun generateColorSweepVideo(outputFile: File) {

@@ -43,48 +43,10 @@ class ClipLoopUiTest {
 
     @get:Rule val composeRule = createComposeRule()
 
-    private fun setClipLoopContent(
-        state: MainUiState,
-        onFormatChange: (OutputFormat) -> Unit = {},
-        onOpenAbout: () -> Unit = {},
-        onCloseLicenses: () -> Unit = {},
-        onNavigateBack: () -> Unit = {},
-        onConfirmDiscard: () -> Unit = {},
-        onDismissDiscard: () -> Unit = {},
-    ) {
-        composeRule.setContent {
-            ClipLoopTheme(dynamicColor = false) {
-                ClipLoopApp(
-                    state = state,
-                    onPickFromPhotos = {},
-                    onBrowseFiles = {},
-                    onFormatChange = onFormatChange,
-                    onSettingsChange = {},
-                    onStartConversion = {},
-                    onCancelConversion = {},
-                    onSaveToGallery = {},
-                    onShareResult = {},
-                    onOpenResult = {},
-                    onEditAgain = {},
-                    onClearVideo = {},
-                    onDismissError = {},
-                    onConsumeSnackbar = {},
-                    onOpenAbout = onOpenAbout,
-                    onDismissAbout = {},
-                    onOpenLicenses = {},
-                    onCloseLicenses = onCloseLicenses,
-                    onNavigateBack = onNavigateBack,
-                    onConfirmDiscard = onConfirmDiscard,
-                    onDismissDiscard = onDismissDiscard,
-                )
-            }
-        }
-    }
-
     @Test
     fun homeScreen_displaysPickButtonsAndTriggersAboutDialog() {
         var aboutClicked = false
-        setClipLoopContent(
+        renderClipLoopApp(
             state = MainUiState(stage = ScreenStage.HOME),
             onOpenAbout = { aboutClicked = true },
         )
@@ -100,7 +62,7 @@ class ClipLoopUiTest {
     @Test
     fun licensesPage_displaysCatalogLibrariesAndExpandableLicenseTexts() {
         var backClicked = false
-        setClipLoopContent(
+        renderClipLoopApp(
             state =
                 MainUiState(
                     stage = ScreenStage.HOME,
@@ -138,7 +100,7 @@ class ClipLoopUiTest {
 
     @Test
     fun aboutDialog_showsGplv3AndZeroTelemetryNotice() {
-        setClipLoopContent(
+        renderClipLoopApp(
             state =
                 MainUiState(
                     stage = ScreenStage.HOME,
@@ -160,22 +122,11 @@ class ClipLoopUiTest {
     @Test
     fun editorScreen_allowsSwitchingBetweenGifWebpAndWebm() {
         var selectedFormat = OutputFormat.GIF
-        val metadata =
-            VideoMetadata(
-                uri = Uri.parse("content://media/video/10"),
-                displayName = "demo_clip.mp4",
-                durationMs = 3_500L,
-                width = 1280,
-                height = 720,
-                rotationDegrees = 0,
-                frameRate = 30f,
-                hasAudio = true,
-                fileSizeBytes = 1_500_000L,
-            )
+        val metadata = sampleMetadata(id = 10, displayName = "demo_clip.mp4", durationMs = 3_500L)
         val settings =
             ConversionSettings.defaultsFor(OutputFormat.GIF, metadata.durationMs, metadata.hasAudio)
 
-        setClipLoopContent(
+        renderClipLoopApp(
             state =
                 MainUiState(
                     stage = ScreenStage.EDITOR,
@@ -220,7 +171,7 @@ class ClipLoopUiTest {
                     settings = originalSettings,
                 )
             )
-        setDynamicClipLoopContent(
+        renderDynamicClipLoopApp(
             stateProvider = { activeState },
             onNavigateBack = { backClicks++ },
         )
@@ -240,7 +191,7 @@ class ClipLoopUiTest {
         val settings =
             ConversionSettings.defaultsFor(OutputFormat.GIF, metadata.durationMs, metadata.hasAudio)
         var backClicks = 0
-        setClipLoopContent(
+        renderClipLoopApp(
             state =
                 MainUiState(
                     stage = ScreenStage.RESULT,
@@ -268,7 +219,7 @@ class ClipLoopUiTest {
     fun discardDialog_showsCancelConversionCopyAndHandlesConfirmDismiss() {
         var confirmed = 0
         var dismissed = 0
-        setClipLoopContent(
+        renderClipLoopApp(
             state =
                 MainUiState(
                     stage = ScreenStage.CONVERTING,
@@ -288,38 +239,52 @@ class ClipLoopUiTest {
     }
 
     @Test
-    fun discardDialog_showsUnsavedResultAndLeaveEditorPrompts() {
-        var activeState by
-            mutableStateOf(
+    fun discardDialog_showsUnsavedResultPrompt() {
+        renderClipLoopApp(
+            state =
                 MainUiState(
                     stage = ScreenStage.RESULT,
                     metadata = sampleMetadata(id = 18),
                     pendingConfirmation = DiscardConfirmation.DISCARD_UNSAVED_RESULT_TO_EDITOR,
                 )
-            )
-        setDynamicClipLoopContent(stateProvider = { activeState }, onNavigateBack = {})
+        )
 
+        composeRule.onNodeWithTag("discard_confirmation_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("Discard unsaved GIF?").assertIsDisplayed()
-        composeRule.runOnIdle {
-            activeState =
-                activeState.copy(
+        composeRule.onNodeWithText("Discard").assertIsDisplayed()
+        composeRule.onNodeWithText("Stay").assertIsDisplayed()
+    }
+
+    @Test
+    fun discardDialog_showsLeaveEditorPrompt() {
+        renderClipLoopApp(
+            state =
+                MainUiState(
                     stage = ScreenStage.EDITOR,
+                    metadata = sampleMetadata(id = 19),
                     pendingConfirmation = DiscardConfirmation.LEAVE_EDITOR,
                 )
-        }
+        )
+
+        composeRule.onNodeWithTag("discard_confirmation_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("Leave editor?").assertIsDisplayed()
+        composeRule.onNodeWithText("Leave").assertIsDisplayed()
         composeRule.onNodeWithText("Keep Editing").assertIsDisplayed()
     }
 
     @Test
-    fun localizedFormattingHelpers_resolvePluralsAndUiTextResources() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val resources = context.resources
+    fun formattingHelpers_formatSpokenDurationAndBytes() {
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
 
         assertEquals("3.5 seconds", formatSpokenDuration(resources, 3_500L))
         assertEquals("1 minute 2.0 seconds", formatSpokenDuration(resources, 62_000L))
         assertEquals("2 minutes 0.5 seconds", formatSpokenDuration(resources, 120_500L))
         assertEquals("1.50 MB", formatBytes(resources, (1.5 * 1024 * 1024).toLong()))
+    }
+
+    @Test
+    fun uiText_resolvesResourcesAndDynamicStrings() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
 
         assertEquals(
             "Conversion cancelled.",
@@ -333,73 +298,12 @@ class ClipLoopUiTest {
         assertEquals("Custom error", UiText.DynamicString("Custom error").asString(context))
     }
 
-    private fun sampleMetadata(id: Int) =
-        VideoMetadata(
-            uri = Uri.parse("content://media/video/$id"),
-            displayName = "demo_clip.mp4",
-            durationMs = 4_000L,
-            width = 1280,
-            height = 720,
-            rotationDegrees = 0,
-            frameRate = 30f,
-            hasAudio = true,
-            fileSizeBytes = 2_000_000L,
-        )
-
-    private fun setDynamicClipLoopContent(
-        stateProvider: () -> MainUiState,
-        onNavigateBack: () -> Unit,
-    ) {
-        composeRule.setContent {
-            ClipLoopTheme(dynamicColor = false) {
-                ClipLoopApp(
-                    state = stateProvider(),
-                    onPickFromPhotos = {},
-                    onBrowseFiles = {},
-                    onFormatChange = {},
-                    onSettingsChange = {},
-                    onStartConversion = {},
-                    onCancelConversion = {},
-                    onSaveToGallery = {},
-                    onShareResult = {},
-                    onOpenResult = {},
-                    onEditAgain = {},
-                    onClearVideo = {},
-                    onDismissError = {},
-                    onConsumeSnackbar = {},
-                    onOpenAbout = {},
-                    onDismissAbout = {},
-                    onNavigateBack = onNavigateBack,
-                )
-            }
-        }
-    }
-
     @Test
     fun homeScreen_neverShowsNotificationPermissionPrompt() {
-        composeRule.setContent {
-            ClipLoopTheme(dynamicColor = false) {
-                ClipLoopApp(
-                    state = MainUiState(stage = ScreenStage.HOME),
-                    onPickFromPhotos = {},
-                    onBrowseFiles = {},
-                    onFormatChange = {},
-                    onSettingsChange = {},
-                    onStartConversion = {},
-                    onCancelConversion = {},
-                    onSaveToGallery = {},
-                    onShareResult = {},
-                    onOpenResult = {},
-                    onEditAgain = {},
-                    onClearVideo = {},
-                    onDismissError = {},
-                    onConsumeSnackbar = {},
-                    onOpenAbout = {},
-                    onDismissAbout = {},
-                    showNotificationPermissionPrompt = true,
-                )
-            }
-        }
+        renderClipLoopApp(
+            state = MainUiState(stage = ScreenStage.HOME),
+            showNotificationPermissionPrompt = true,
+        )
 
         composeRule.onNodeWithTag("notification_permission_card").assertDoesNotExist()
         composeRule.onNodeWithTag("request_notification_permission_button").assertDoesNotExist()
@@ -408,43 +312,24 @@ class ClipLoopUiTest {
     @Test
     fun convertingScreen_optionalNotificationButtonInvokesCallback() {
         var requested = false
-        val metadata = sampleMetadata(99)
-        composeRule.setContent {
-            ClipLoopTheme(dynamicColor = false) {
-                ClipLoopApp(
-                    state =
-                        MainUiState(
-                            stage = ScreenStage.CONVERTING,
-                            metadata = metadata,
-                            settings =
-                                ConversionSettings.defaultsFor(
-                                    OutputFormat.GIF,
-                                    metadata.durationMs,
-                                    metadata.hasAudio,
-                                ),
-                            progress = ConversionProgress(2, 10, "Encoding frame 2 of 10"),
+        val metadata = sampleMetadata(id = 99)
+        renderClipLoopApp(
+            state =
+                MainUiState(
+                    stage = ScreenStage.CONVERTING,
+                    metadata = metadata,
+                    settings =
+                        ConversionSettings.defaultsFor(
+                            OutputFormat.GIF,
+                            metadata.durationMs,
+                            metadata.hasAudio,
                         ),
-                    onPickFromPhotos = {},
-                    onBrowseFiles = {},
-                    onFormatChange = {},
-                    onSettingsChange = {},
-                    onStartConversion = {},
-                    onCancelConversion = {},
-                    onSaveToGallery = {},
-                    onShareResult = {},
-                    onOpenResult = {},
-                    onEditAgain = {},
-                    onClearVideo = {},
-                    onDismissError = {},
-                    onConsumeSnackbar = {},
-                    onOpenAbout = {},
-                    onDismissAbout = {},
-                    showNotificationPermissionPrompt = true,
-                    notificationPermissionDeclined = false,
-                    onRequestNotificationPermission = { requested = true },
-                )
-            }
-        }
+                    progress = ConversionProgress(2, 10, "Encoding frame 2 of 10"),
+                ),
+            showNotificationPermissionPrompt = true,
+            notificationPermissionDeclined = false,
+            onRequestNotificationPermission = { requested = true },
+        )
 
         composeRule.onNodeWithTag("notification_permission_card").assertIsDisplayed()
         composeRule
@@ -457,25 +342,93 @@ class ClipLoopUiTest {
     @Test
     fun convertingScreen_declinedNotificationHidesButtonAndShowsNote() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val metadata = sampleMetadata(100)
+        val metadata = sampleMetadata(id = 100)
+        renderClipLoopApp(
+            state =
+                MainUiState(
+                    stage = ScreenStage.CONVERTING,
+                    metadata = metadata,
+                    settings =
+                        ConversionSettings.defaultsFor(
+                            OutputFormat.GIF,
+                            metadata.durationMs,
+                            metadata.hasAudio,
+                        ),
+                    progress = ConversionProgress(2, 10, "Encoding frame 2 of 10"),
+                ),
+            showNotificationPermissionPrompt = true,
+            notificationPermissionDeclined = true,
+        )
+
+        composeRule.onNodeWithTag("notification_permission_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("request_notification_permission_button").assertDoesNotExist()
+        composeRule
+            .onNodeWithText(context.getString(R.string.notification_permission_declined_note))
+            .assertIsDisplayed()
+    }
+
+    private fun sampleMetadata(
+        id: Int,
+        displayName: String = "demo_clip.mp4",
+        durationMs: Long = 4_000L,
+    ) =
+        VideoMetadata(
+            uri = Uri.parse("content://media/video/$id"),
+            displayName = displayName,
+            durationMs = durationMs,
+            width = 1280,
+            height = 720,
+            rotationDegrees = 0,
+            frameRate = 30f,
+            hasAudio = true,
+            fileSizeBytes = 2_000_000L,
+        )
+
+    private fun renderClipLoopApp(
+        state: MainUiState,
+        onFormatChange: (OutputFormat) -> Unit = {},
+        onOpenAbout: () -> Unit = {},
+        onCloseLicenses: () -> Unit = {},
+        onNavigateBack: () -> Unit = {},
+        onConfirmDiscard: () -> Unit = {},
+        onDismissDiscard: () -> Unit = {},
+        showNotificationPermissionPrompt: Boolean = false,
+        notificationPermissionDeclined: Boolean = false,
+        onRequestNotificationPermission: () -> Unit = {},
+    ) {
+        renderDynamicClipLoopApp(
+            stateProvider = { state },
+            onFormatChange = onFormatChange,
+            onOpenAbout = onOpenAbout,
+            onCloseLicenses = onCloseLicenses,
+            onNavigateBack = onNavigateBack,
+            onConfirmDiscard = onConfirmDiscard,
+            onDismissDiscard = onDismissDiscard,
+            showNotificationPermissionPrompt = showNotificationPermissionPrompt,
+            notificationPermissionDeclined = notificationPermissionDeclined,
+            onRequestNotificationPermission = onRequestNotificationPermission,
+        )
+    }
+
+    private fun renderDynamicClipLoopApp(
+        stateProvider: () -> MainUiState,
+        onFormatChange: (OutputFormat) -> Unit = {},
+        onOpenAbout: () -> Unit = {},
+        onCloseLicenses: () -> Unit = {},
+        onNavigateBack: () -> Unit = {},
+        onConfirmDiscard: () -> Unit = {},
+        onDismissDiscard: () -> Unit = {},
+        showNotificationPermissionPrompt: Boolean = false,
+        notificationPermissionDeclined: Boolean = false,
+        onRequestNotificationPermission: () -> Unit = {},
+    ) {
         composeRule.setContent {
             ClipLoopTheme(dynamicColor = false) {
                 ClipLoopApp(
-                    state =
-                        MainUiState(
-                            stage = ScreenStage.CONVERTING,
-                            metadata = metadata,
-                            settings =
-                                ConversionSettings.defaultsFor(
-                                    OutputFormat.GIF,
-                                    metadata.durationMs,
-                                    metadata.hasAudio,
-                                ),
-                            progress = ConversionProgress(2, 10, "Encoding frame 2 of 10"),
-                        ),
+                    state = stateProvider(),
                     onPickFromPhotos = {},
                     onBrowseFiles = {},
-                    onFormatChange = {},
+                    onFormatChange = onFormatChange,
                     onSettingsChange = {},
                     onStartConversion = {},
                     onCancelConversion = {},
@@ -486,18 +439,18 @@ class ClipLoopUiTest {
                     onClearVideo = {},
                     onDismissError = {},
                     onConsumeSnackbar = {},
-                    onOpenAbout = {},
+                    onOpenAbout = onOpenAbout,
                     onDismissAbout = {},
-                    showNotificationPermissionPrompt = true,
-                    notificationPermissionDeclined = true,
+                    onOpenLicenses = {},
+                    onCloseLicenses = onCloseLicenses,
+                    onNavigateBack = onNavigateBack,
+                    onConfirmDiscard = onConfirmDiscard,
+                    onDismissDiscard = onDismissDiscard,
+                    showNotificationPermissionPrompt = showNotificationPermissionPrompt,
+                    notificationPermissionDeclined = notificationPermissionDeclined,
+                    onRequestNotificationPermission = onRequestNotificationPermission,
                 )
             }
         }
-
-        composeRule.onNodeWithTag("notification_permission_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("request_notification_permission_button").assertDoesNotExist()
-        composeRule
-            .onNodeWithText(context.getString(R.string.notification_permission_declined_note))
-            .assertIsDisplayed()
     }
 }
