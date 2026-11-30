@@ -1,4 +1,4 @@
-ClipLoop 1.4.1:
-- Fixed choppy/skipped frames on HEVC, screen recordings, and sparse-keyframe videos using sequential hardware Surface decoding.
-- Conversions now run in a foreground service on Android 10–16 so switching apps no longer cancels or resets active encoding.
-- Added an optional progress notification button during encoding on Android 13+ (never requested on app launch).
+ClipLoop 1.5.0:
+- Added live estimated time remaining during conversion on screen and in the optional progress notification.
+- Added a warning in the editor when high resolution, frame rate, or quality settings may affect playback smoothness.
+- Restored default resolutions per format (480p for GIF, 720p for WebP, 1080p for WebM) for faster exports and smoother playback.
