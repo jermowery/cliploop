@@ -13,6 +13,7 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:4173',
     trace: 'on-first-retry',
     acceptDownloads: true,
+    launchOptions: process.env.CI ? { args: ['--no-sandbox'] } : {},
   },
   projects: [
     {
