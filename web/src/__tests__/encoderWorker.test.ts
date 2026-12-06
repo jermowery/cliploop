@@ -347,3 +347,157 @@ describe('EncoderWorkerClient', () => {
     }
   });
 });
+
+describe('createWorkerDispatcher', () => {
+  it('serializes concurrent messages in strict FIFO order while loadCore is pending', async () => {
+    const trace: string[] = [];
+    const responses: WorkerResponse[] = [];
+    const loadDeferred: { resolve?: (core: ClipLoopCore) => void } = {};
+    let frameCount = 0;
+
+    const core = createStubCore({
+      beginGifSession: () => {
+        trace.push('beginGifSession');
+        return 101;
+      },
+      addGifFrameRgba: () => {
+        trace.push(`addGifFrame:${frameCount}`);
+        frameCount++;
+      },
+      finishGifSession: () => {
+        trace.push('finishGifSession');
+        return new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x3b]);
+      },
+      disposeSession: () => {
+        trace.push('disposeSession');
+      },
+    });
+
+    const dispatch = createWorkerDispatcher(
+      () =>
+        new Promise<ClipLoopCore>((resolve) => {
+          trace.push('loadCore:start');
+          loadDeferred.resolve = resolve;
+        }),
+      (response) => {
+        responses.push(response);
+      },
+    );
+
+    const pBegin = dispatch({
+      type: 'begin',
+      jobId: 1,
+      format: 'GIF',
+      width: 2,
+      height: 2,
+      loopCount: 0,
+      totalFrames: 2,
+    });
+    const pFrame0 = dispatch({
+      type: 'gif-frame',
+      jobId: 1,
+      index: 0,
+      rgbaBuffer: new ArrayBuffer(16),
+      delayMs: 50,
+      dither: true,
+    });
+    const pFrame1 = dispatch({
+      type: 'gif-frame',
+      jobId: 1,
+      index: 1,
+      rgbaBuffer: new ArrayBuffer(16),
+      delayMs: 50,
+      dither: true,
+    });
+    const pFinish = dispatch({ type: 'finish', jobId: 1 });
+
+    // Let the queued begin task invoke loadCore; subsequent tasks wait on messageQueue.
+    await Promise.resolve();
+    expect(trace).toEqual(['loadCore:start']);
+
+    loadDeferred.resolve?.(core);
+    await Promise.all([pBegin, pFrame0, pFrame1, pFinish]);
+
+    expect(trace).toEqual([
+      'loadCore:start',
+      'beginGifSession',
+      'addGifFrame:0',
+      'addGifFrame:1',
+      'finishGifSession',
+      'disposeSession',
+    ]);
+    expect(responses.map((r) => r.type)).toEqual([
+      'frame-ack',
+      'progress',
+      'frame-ack',
+      'progress',
+      'complete',
+    ]);
+  });
+
+  it('recovers loadCore after rejection and emits null ETA while muxing WebM in FIFO order', async () => {
+    const responses: WorkerResponse[] = [];
+    const core = createStubCore();
+    let attempt = 0;
+
+    const dispatch = createWorkerDispatcher(
+      async () => {
+        attempt++;
+        if (attempt === 1) {
+          throw new Error('Transient Wasm init failure');
+        }
+        return core;
+      },
+      (response) => {
+        responses.push(response);
+      },
+    );
+
+    await Promise.all([
+      dispatch({
+        type: 'begin',
+        jobId: 1,
+        format: 'WEBM',
+        width: 2,
+        height: 2,
+        loopCount: 0,
+        totalFrames: 1,
+      }),
+      dispatch({
+        type: 'begin',
+        jobId: 2,
+        format: 'WEBM',
+        width: 2,
+        height: 2,
+        loopCount: 0,
+        totalFrames: 1,
+      }),
+      dispatch({
+        type: 'webm-video-chunk',
+        jobId: 2,
+        index: 0,
+        dataBuffer: new ArrayBuffer(4),
+        timestampUs: 0,
+        isKeyFrame: true,
+      }),
+      dispatch({ type: 'finish', jobId: 2 }),
+    ]);
+
+    expect(attempt).toBe(2);
+    expect(responses[0]).toEqual({
+      type: 'error',
+      jobId: 1,
+      message: 'Transient Wasm init failure',
+    });
+    expect(responses[1]).toEqual({
+      type: 'progress',
+      jobId: 2,
+      currentFrame: 1,
+      totalFrames: 1,
+      fraction: 1,
+      statusText: 'Muxing WebM…',
+      estimatedRemainingMs: null,
+    });
+    expect(responses[2]?.type).toBe('complete');
+  });
+});

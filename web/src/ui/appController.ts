@@ -16,7 +16,7 @@ import {
 import type { ClipLoopCore } from '../wasm/wasmBridge';
 
 export const TRIM_STEP_MS = 500;
-const MIN_CLIP_MS = 100;
+export const MIN_CLIP_MS = 100;
 
 export interface AppDependencies {
   core: ClipLoopCore;

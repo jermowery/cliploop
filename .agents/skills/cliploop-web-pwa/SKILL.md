@@ -24,14 +24,21 @@ directly on static GitHub Pages (`build/pages/app/` via `.github/workflows/pages
   - Exposes `ClipLoopCore` interface, `createWasmCoreFromExports(...)`, and recoverable `loadWasmCore()` (resets cached promise on failure) with runtime JSON/TypedArray guards and zero `as unknown as` casts.
 - **Worker WasmGC Lifecycle (`web/src/worker/encoderWorker.ts`, `encoderClient.ts`, `workerProtocol.ts`):**
   - Vite bundles workers as ES modules (`worker: { format: 'es' }`); `EncoderWorkerClient` spawns `new Worker(new URL('./encoderWorker.ts', import.meta.url), { type: 'module' })`.
+  - `createWorkerDispatcher` serializes all incoming worker messages through a FIFO promise queue (`messageQueue`) so concurrent `dispatch()` calls never overlap `loadCore()` or mutate `activeJob` out of order.
   - WasmGC encoding (`GifEncoder`, `WebpAnimMuxer`, `WebmMuxer`) runs single-threaded inside `encoderWorker.ts` with bounded 2-frame `frame-ack` backpressure and zero-copy `Transferable` `ArrayBuffer` transfers so memory stays bounded and the main thread stays responsive.
   - `job.cancel()` calls `worker.terminate()` immediately to halt CPU work and resets the client for subsequent conversions; `cleanupActiveJob` disposes active session IDs (`disposeSession`) and ETA trackers (`disposeEtaTracker`) on completion or error.
-- **Browser Capability Detection & Media (`web/src/media/capabilities.ts`, `videoExtractor.ts`, `shareTarget.ts`):**
-  - `detectBrowserCapabilities()` probes WebP frame encoding via `HTMLCanvasElement.toBlob('image/webp', 0.8)` checking `blob.type === 'image/webp'` (same path `videoExtractor.ts` uses, catching Safari PNG fallback), `VideoEncoder.isConfigSupported` for `'vp8'` and resolution-aware `'vp09.*'`, and `AudioEncoder.isConfigSupported` for `'opus'`.
-  - WebM extraction resamples audio with 48 kHz `OfflineAudioContext` (`AbortSignal`-aware), interleaves video + Opus chunks in ascending timestamp order, and auto-falls back from `VP8` to `VP9` when needed; GIF works offline in all modern browsers; WebP on Web uses lossy encoding only (no lossless WebP toggle).
-- **UI & Native `<dialog>` Modals (`web/src/ui/renderApp.ts`, `appController.ts`, `formatters.ts`):**
+- **Modular Media Pipeline (`web/src/media/`):**
+  - `capabilities.ts`: `detectBrowserCapabilities()` probes WebP frame encoding via `HTMLCanvasElement.toBlob('image/webp', 0.8)` checking `blob.type === 'image/webp'` (catching Safari PNG fallback), `VideoEncoder.isConfigSupported` for `'vp8'` and resolution-aware `'vp09.*'`, and `AudioEncoder.isConfigSupported` for `'opus'`.
+  - `videoSeek.ts`: `inspectVideoFile`, Safari/Firefox-safe `ensureVideoReadyForSeek` / `seekVideo`, metadata audio hint probing, and thumbnail capture.
+  - `audioEncoder.ts`: `sliceAndResampleTo48kHz` slices `[startMs, endMs]` first and uses 48 kHz `OfflineAudioContext` (`AbortSignal`-aware) whenever resampling or 5.1+ surround-to-stereo downmix is needed.
+  - `webmPipeline.ts`: WebCodecs `VideoEncoder` (`VP8`/`VP9` auto-fallback) + interleaved Opus chunks, tracking unified ETA via `:shared` `ConversionEtaEstimator` (`beginEtaTracker`/`updateEta`/`disposeEtaTracker`) across `0..85%` before muxing (`85..100%`, `estimatedRemainingMs: null`).
+  - `videoExtractor.ts`: slim conversion orchestrator (`convertVideoInBrowser`, `canvasToWebpBytes`, `getTransferableRgbaBuffer`).
+  - `shareTarget.ts`: consumes `?shared=1` video blobs from Cache Storage (`cliploop-share-target-v1`), draining `response.blob()` before `cache.delete()`.
+- **Modular UI & Native `<dialog>` Modals (`web/src/ui/`):**
+  - `appController.ts` (exports `MIN_CLIP_MS`), `formatters.ts`, `dom.ts` (`ViewHandle`, shared DOM helpers), `renderApp.ts` (slim shell orchestrator), and `views/{homeView,loadingView,editorView,convertingView,resultView,licensesView,dialogs}.ts`.
+  - Production views **must** hold typed direct element references — **never** use `querySelector('[data-testid=...]')` in `web/src/ui/`.
   - Matches Android defaults (`480p` GIF, `720p` WebP, `1080p` WebM), playback performance warning thresholds, live output estimation, ETA display, and Home -> Editor -> Converting -> Result stages.
-  - Uses native `<dialog>` (`showModal()`/`close()`, `Escape` `cancel` handling, focus restoration) without tearing down open dialogs during progress ticks or async license loads.
+  - Uses native `<dialog>` (`showModal()`/`close()`, `Escape` `cancel` + `'close'` sync, focus restoration) without tearing down open dialogs during progress ticks or async license loads.
   - Guard against stale `AbortError` races (`activeAbortController !== abortController` first), preserve Editor state if "Change Video" fails, and display `WORKBOX-MIT.txt` in the Open Source Licenses view.
 
 ## Native Play Store Manifest API & Service Worker (`web/vite.config.ts`, `web/src/sw.ts`)

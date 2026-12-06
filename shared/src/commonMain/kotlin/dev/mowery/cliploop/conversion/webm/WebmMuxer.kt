@@ -50,7 +50,7 @@ class WebmMuxer(
     )
 
     private data class ClusterBuildResult(
-        val bytes: ByteArray,
+        val clustersSink: ByteArraySink,
         val cues: List<CueEntry>,
         val durationMs: Long,
     )
@@ -127,31 +127,29 @@ class WebmMuxer(
         )
 
         val clusterResult = buildClusters()
-        val infoBytes = buildSegmentInfo(clusterResult.durationMs)
-        val tracksBytes = buildTracks()
-        val seekHeadBytes =
+        val infoSink = buildSegmentInfo(clusterResult.durationMs)
+        val tracksSink = buildTracks()
+        val seekHeadSink =
             convergeSeekHead(
-                infoSize = infoBytes.size.toLong(),
-                tracksSize = tracksBytes.size.toLong(),
-                clustersSize = clusterResult.bytes.size.toLong(),
+                infoSize = infoSink.size.toLong(),
+                tracksSize = tracksSink.size.toLong(),
+                clustersSize = clusterResult.clustersSink.size.toLong(),
                 hasCues = clusterResult.cues.isNotEmpty(),
             )
         val clustersBaseOffset =
-            seekHeadBytes.size.toLong() + infoBytes.size.toLong() + tracksBytes.size.toLong()
-        val cuesBytes = buildCues(clusterResult.cues, clustersBaseOffset)
+            seekHeadSink.size.toLong() + infoSink.size.toLong() + tracksSink.size.toLong()
+        val cuesSink = buildCues(clusterResult.cues, clustersBaseOffset)
         val segmentSize =
-            clustersBaseOffset + clusterResult.bytes.size.toLong() + cuesBytes.size.toLong()
+            clustersBaseOffset + clusterResult.clustersSink.size.toLong() + cuesSink.size.toLong()
 
         writeEbmlHeader()
         writeElementId(output, ID_SEGMENT)
         writeVintSize(output, segmentSize)
-        output.writeBytes(seekHeadBytes)
-        output.writeBytes(infoBytes)
-        output.writeBytes(tracksBytes)
-        output.writeBytes(clusterResult.bytes)
-        if (cuesBytes.isNotEmpty()) {
-            output.writeBytes(cuesBytes)
-        }
+        writeSinkBytes(output, seekHeadSink)
+        writeSinkBytes(output, infoSink)
+        writeSinkBytes(output, tracksSink)
+        writeSinkBytes(output, clusterResult.clustersSink)
+        writeSinkBytes(output, cuesSink)
         output.flush()
     }
 
@@ -161,7 +159,11 @@ class WebmMuxer(
 
     private fun buildClusters(): ClusterBuildResult {
         if (frames.isEmpty()) {
-            return ClusterBuildResult(bytes = ByteArray(0), cues = emptyList(), durationMs = 0L)
+            return ClusterBuildResult(
+                clustersSink = ByteArraySink(16),
+                cues = emptyList(),
+                durationMs = 0L,
+            )
         }
         val allClusters = ByteArraySink(64 * 1024)
         val cues = ArrayList<CueEntry>()
@@ -174,7 +176,7 @@ class WebmMuxer(
             val needNewCluster = shouldStartNewCluster(clusterHasFrames, clusterTimestampMs, frame)
             if (needNewCluster) {
                 if (clusterHasFrames) {
-                    writeMasterElement(allClusters, ID_CLUSTER, clusterSink.toByteArray())
+                    writeMasterElement(allClusters, ID_CLUSTER, clusterSink)
                     clusterSink.reset()
                 }
                 clusterTimestampMs = frame.timestampMs
@@ -199,12 +201,12 @@ class WebmMuxer(
         }
 
         if (clusterHasFrames) {
-            writeMasterElement(allClusters, ID_CLUSTER, clusterSink.toByteArray())
+            writeMasterElement(allClusters, ID_CLUSTER, clusterSink)
         }
         val durationMs = computeClipDurationMs()
         frames.clear()
         return ClusterBuildResult(
-            bytes = allClusters.toByteArray(),
+            clustersSink = allClusters,
             cues = cues,
             durationMs = durationMs,
         )
@@ -271,9 +273,9 @@ class WebmMuxer(
         tracksSize: Long,
         clustersSize: Long,
         hasCues: Boolean,
-    ): ByteArray {
+    ): ByteArraySink {
         var seekHeadSize = 0L
-        var encoded = ByteArray(0)
+        var encoded = ByteArraySink(128)
         var converged = false
         var attempt = 0
         while (attempt < 4 && !converged) {
@@ -296,7 +298,7 @@ class WebmMuxer(
         infoPos: Long,
         tracksPos: Long,
         cuesPos: Long?,
-    ): ByteArray {
+    ): ByteArraySink {
         val body = ByteArraySink(96)
         writeSeekEntry(body, ID_INFO, infoPos)
         writeSeekEntry(body, ID_TRACKS, tracksPos)
@@ -304,8 +306,8 @@ class WebmMuxer(
             writeSeekEntry(body, ID_CUES, cuesPos)
         }
         val out = ByteArraySink(128)
-        writeMasterElement(out, ID_SEEK_HEAD, body.toByteArray())
-        return out.toByteArray()
+        writeMasterElement(out, ID_SEEK_HEAD, body)
+        return out
     }
 
     private fun writeSeekEntry(
@@ -317,7 +319,7 @@ class WebmMuxer(
         val idBytes = encodeElementIdBytes(targetId)
         writeBinaryElement(entryBody, ID_SEEK_ID, idBytes)
         writeUintElement(entryBody, ID_SEEK_POSITION, position)
-        writeMasterElement(sink, ID_SEEK, entryBody.toByteArray())
+        writeMasterElement(sink, ID_SEEK, entryBody)
     }
 
     private fun writeEbmlHeader() {
@@ -329,10 +331,10 @@ class WebmMuxer(
         writeStringElement(body, ID_DOC_TYPE, "webm")
         writeUintElement(body, ID_DOC_TYPE_VERSION, 4L)
         writeUintElement(body, ID_DOC_TYPE_READ_VERSION, 2L)
-        writeMasterElement(output, ID_EBML, body.toByteArray())
+        writeMasterElement(output, ID_EBML, body)
     }
 
-    private fun buildSegmentInfo(durationMs: Long): ByteArray {
+    private fun buildSegmentInfo(durationMs: Long): ByteArraySink {
         val body = ByteArraySink(64)
         writeUintElement(body, ID_TIMESTAMP_SCALE, TIMESTAMP_SCALE_NS)
         if (durationMs > 0L) {
@@ -341,17 +343,17 @@ class WebmMuxer(
         writeStringElement(body, ID_MUXING_APP, APP_NAME)
         writeStringElement(body, ID_WRITING_APP, APP_NAME)
         val out = ByteArraySink(80)
-        writeMasterElement(out, ID_INFO, body.toByteArray())
-        return out.toByteArray()
+        writeMasterElement(out, ID_INFO, body)
+        return out
     }
 
-    private fun buildTracks(): ByteArray {
+    private fun buildTracks(): ByteArraySink {
         val tracksBody = ByteArraySink(256)
         writeVideoTrack(tracksBody)
         config.audioConfig?.let { audio -> writeAudioTrack(tracksBody, audio) }
         val out = ByteArraySink(280)
-        writeMasterElement(out, ID_TRACKS, tracksBody.toByteArray())
-        return out.toByteArray()
+        writeMasterElement(out, ID_TRACKS, tracksBody)
+        return out
     }
 
     private fun writeVideoTrack(tracksBody: ByteSink) {
@@ -365,8 +367,8 @@ class WebmMuxer(
         writeUintElement(entryBody, ID_TRACK_TYPE, TRACK_TYPE_VIDEO)
         writeUintElement(entryBody, ID_FLAG_LACING, 0L)
         writeStringElement(entryBody, ID_CODEC_ID, config.videoCodec.matroskaCodecId)
-        writeMasterElement(entryBody, ID_VIDEO, videoBody.toByteArray())
-        writeMasterElement(tracksBody, ID_TRACK_ENTRY, entryBody.toByteArray())
+        writeMasterElement(entryBody, ID_VIDEO, videoBody)
+        writeMasterElement(tracksBody, ID_TRACK_ENTRY, entryBody)
     }
 
     private fun writeAudioTrack(
@@ -392,15 +394,15 @@ class WebmMuxer(
         writeBinaryElement(entryBody, ID_CODEC_PRIVATE, codecPrivate)
         writeUintElement(entryBody, ID_CODEC_DELAY, codecDelayNs)
         writeUintElement(entryBody, ID_SEEK_PRE_ROLL, OPUS_SEEK_PRE_ROLL_NS)
-        writeMasterElement(entryBody, ID_AUDIO, audioBody.toByteArray())
-        writeMasterElement(tracksBody, ID_TRACK_ENTRY, entryBody.toByteArray())
+        writeMasterElement(entryBody, ID_AUDIO, audioBody)
+        writeMasterElement(tracksBody, ID_TRACK_ENTRY, entryBody)
     }
 
     private fun buildCues(
         cues: List<CueEntry>,
         clustersBaseOffset: Long,
-    ): ByteArray {
-        if (cues.isEmpty()) return ByteArray(0)
+    ): ByteArraySink {
+        if (cues.isEmpty()) return ByteArraySink(16)
         val cuesBody = ByteArraySink(cues.size * 24)
         for (cue in cues) {
             val posBody = ByteArraySink(16)
@@ -413,20 +415,31 @@ class WebmMuxer(
 
             val pointBody = ByteArraySink(32)
             writeUintElement(pointBody, ID_CUE_TIME, cue.timeMs)
-            writeMasterElement(pointBody, ID_CUE_TRACK_POSITIONS, posBody.toByteArray())
-            writeMasterElement(cuesBody, ID_CUE_POINT, pointBody.toByteArray())
+            writeMasterElement(pointBody, ID_CUE_TRACK_POSITIONS, posBody)
+            writeMasterElement(cuesBody, ID_CUE_POINT, pointBody)
         }
         val out = ByteArraySink(cues.size * 28 + 16)
-        writeMasterElement(out, ID_CUES, cuesBody.toByteArray())
-        return out.toByteArray()
+        writeMasterElement(out, ID_CUES, cuesBody)
+        return out
     }
 
     private fun writeMasterElement(
         sink: ByteSink,
         id: Int,
-        payload: ByteArray,
+        body: ByteArraySink,
     ) {
-        writeBinaryElement(sink, id, payload)
+        writeElementId(sink, id)
+        writeVintSize(sink, body.size.toLong())
+        writeSinkBytes(sink, body)
+    }
+
+    private fun writeSinkBytes(
+        sink: ByteSink,
+        body: ByteArraySink,
+    ) {
+        if (body.size > 0) {
+            sink.writeBytes(body.backingBuffer(), 0, body.size)
+        }
     }
 
     private fun writeBinaryElement(

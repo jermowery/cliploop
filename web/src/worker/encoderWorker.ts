@@ -15,7 +15,7 @@ interface ActiveJob {
   height: number;
   totalFrames: number;
   sessionId: number;
-  etaTrackerId: number;
+  etaTrackerId: number | null;
 }
 
 function toTransferableBuffer(bytes: Uint8Array): ArrayBuffer {
@@ -35,6 +35,7 @@ export function createWorkerDispatcher(
 ): (msg: WorkerRequest) => Promise<void> {
   let corePromise: Promise<ClipLoopCore> | null = null;
   let activeJob: ActiveJob | null = null;
+  let messageQueue: Promise<void> = Promise.resolve();
 
   function ensureCore(): Promise<ClipLoopCore> {
     if (!corePromise) {
@@ -55,10 +56,12 @@ export function createWorkerDispatcher(
     } catch {
       // Ignore cleanup errors on already-finished sessions.
     }
-    try {
-      core.disposeEtaTracker(job.etaTrackerId);
-    } catch {
-      // Ignore cleanup errors on disposed trackers.
+    if (job.etaTrackerId !== null) {
+      try {
+        core.disposeEtaTracker(job.etaTrackerId);
+      } catch {
+        // Ignore cleanup errors on disposed trackers.
+      }
     }
   }
 
@@ -69,12 +72,10 @@ export function createWorkerDispatcher(
     statusText: string,
   ): void {
     const currentFrame = frameIndex + 1;
-    const remainingMs = core.updateEta(
-      job.etaTrackerId,
-      currentFrame,
-      job.totalFrames,
-      performance.now(),
-    );
+    const remainingMs =
+      job.etaTrackerId !== null
+        ? core.updateEta(job.etaTrackerId, currentFrame, job.totalFrames, performance.now())
+        : null;
     postResponse({
       type: 'progress',
       jobId: job.jobId,
@@ -86,7 +87,7 @@ export function createWorkerDispatcher(
     });
   }
 
-  return async (msg: WorkerRequest): Promise<void> => {
+  async function processMessage(msg: WorkerRequest): Promise<void> {
     let resolvedCore: ClipLoopCore | null = null;
     try {
       const core = await ensureCore();
@@ -126,7 +127,8 @@ export function createWorkerDispatcher(
             );
             break;
         }
-        const etaTrackerId = core.beginEtaTracker();
+        // WebM computes unified ETA during the 0..85% WebCodecs encode loop on the main thread.
+        const etaTrackerId = msg.format === 'WEBM' ? null : core.beginEtaTracker();
         activeJob = {
           jobId: msg.jobId,
           format: msg.format,
@@ -178,12 +180,7 @@ export function createWorkerDispatcher(
             msg.timestampUs,
             msg.isKeyFrame,
           );
-          postFrameProgress(
-            core,
-            activeJob,
-            msg.index,
-            `Encoding WebM frame ${msg.index + 1} of ${activeJob.totalFrames}`,
-          );
+          postFrameProgress(core, activeJob, msg.index, 'Muxing WebM…');
           break;
         }
         case 'webm-audio-chunk': {
@@ -229,10 +226,12 @@ export function createWorkerDispatcher(
             } catch {
               // Ignore if finish already removed the session.
             }
-            try {
-              core.disposeEtaTracker(finishedJob.etaTrackerId);
-            } catch {
-              // Ignore cleanup errors.
+            if (finishedJob.etaTrackerId !== null) {
+              try {
+                core.disposeEtaTracker(finishedJob.etaTrackerId);
+              } catch {
+                // Ignore cleanup errors.
+              }
             }
           }
           break;
@@ -246,6 +245,12 @@ export function createWorkerDispatcher(
       const jobId = 'jobId' in msg ? msg.jobId : null;
       postResponse({ type: 'error', jobId, message });
     }
+  }
+
+  return (msg: WorkerRequest): Promise<void> => {
+    const next = messageQueue.then(() => processMessage(msg));
+    messageQueue = next.catch(() => undefined);
+    return next;
   };
 }
 

@@ -44,7 +44,7 @@
     - `conversion/io/` — `ByteSink`, `ByteArraySink`.
     - `conversion/gif/` — `MedianCutQuantizer`, `LzwEncoder`, `GifEncoder` (including `rgbaToArgb`).
     - `conversion/webp/` — `WebpAnimMuxer` (RFC 9649).
-    - `conversion/webm/` — `WebmMuxer` (pure-Kotlin EBML/Matroska WebM muxer with sorted A/V interleaving, finalized `Segment`/`Duration`/`SeekHead`, and `OpusHead` pre-skip `CodecDelay`).
+    - `conversion/webm/` — `WebmMuxer` (pure-Kotlin EBML/Matroska WebM muxer with sorted A/V interleaving, finalized `Segment`/`Duration`/`SeekHead`, `OpusHead` pre-skip `CodecDelay`, and zero-copy `ByteArraySink.backingBuffer()` streaming in `finish()`/`buildClusters()`).
     - `conversion/util/` — `GeometryUtils` (including `computeWebpFrameDurationMs`), `FrameSamplingPlanner`, `ConversionEtaEstimator`, `OutputSizeEstimator`.
   - `jvmMain/kotlin/dev/mowery/cliploop/conversion/io/` — `JvmByteSink.kt` (`OutputStream.asByteSink()`).
   - `wasmJsMain/kotlin/dev/mowery/cliploop/wasm/` — `ClipLoopWasmApi.kt` (`@JsExport` facade compiled to `cliploop-shared.{mjs,wasm,d.mts}`) + `WasmBulkTransfer.kt` (chunked linear-memory TypedArray transfer).
@@ -59,9 +59,9 @@
 - `web/` (Static Offline Web PWA; Vite + strict TypeScript + Bun)
   - `src/sw.ts` — `injectManifest` Workbox Service Worker (`registerType: 'prompt'`, `NavigationRoute` denylist for `/licenses/*.txt`, offline `POST ./share-target` Cache Storage handoff).
   - `src/wasm/` — `@cliploop/shared` WasmGC loader & `ClipLoopCore` bridge (`wasmBridge.ts`).
-  - `src/media/` — Browser capability probes (`capabilities.ts`), `shareTarget.ts` (`?shared=1` pickup), and `<video>`/Canvas/`OfflineAudioContext`/WebCodecs extraction (`videoExtractor.ts`).
-  - `src/worker/` — Dedicated ES-module Web Worker (`encoderWorker.ts`), `workerProtocol.ts`, and main-thread client (`encoderClient.ts`) with bounded 2-frame backpressure and immediate `terminate()` on cancel.
-  - `src/ui/` — Formatting (`formatters.ts`), controller state machine (`appController.ts`), and DOM rendering with native `<dialog>` modals (`renderApp.ts`).
+  - `src/media/` — Browser capability probes (`capabilities.ts`), `shareTarget.ts` (`?shared=1` pickup), `videoSeek.ts` (`inspectVideoFile`, seeking/thumbnail), `audioEncoder.ts` (slice-before-resample + 5.1+ stereo downmix via 48 kHz `OfflineAudioContext`), `webmPipeline.ts` (WebCodecs WebM + unified shared `ConversionEtaEstimator`), and `videoExtractor.ts` (slim conversion orchestrator).
+  - `src/worker/` — Dedicated ES-module Web Worker (`encoderWorker.ts` with FIFO promise-serialized `messageQueue`), `workerProtocol.ts`, and main-thread client (`encoderClient.ts`) with bounded 2-frame backpressure and immediate `terminate()` on cancel.
+  - `src/ui/` — Formatting (`formatters.ts`), controller state machine (`appController.ts`), shared DOM helpers (`dom.ts`), shell orchestrator (`renderApp.ts`), and typed modular views (`views/{homeView,loadingView,editorView,convertingView,resultView,licensesView,dialogs}.ts` using typed direct element refs — never `querySelector('[data-testid=...]')`).
   - `src/__tests__/` — Bun + Happy DOM + `@testing-library/dom` DAMP unit tests (`test-setup.ts`, `*.test.ts`).
   - `e2e/` — Playwright Chromium E2E tests against `vite preview --base /cliploop/app/` (synthetic videos, WebM audio, cancel dialog, offline `POST ./share-target` + `/licenses/*.txt`).
 - `docs/` — GitHub Pages landing page (`index.html`), Privacy Policy (`privacy-policy.html`), screenshots, and `fgs-demo.mp4` (`pages.yml` verifies and stages `docs/` + `web/dist/` -> `build/pages/app/`).
