@@ -13,11 +13,14 @@ import { buildOutputFileName } from '../ui/formatters';
 import type { ClipLoopCore } from '../wasm/wasmBridge';
 import type { EncoderWorkerClient } from '../worker/encoderClient';
 import { type EncodedAudioResult, prepareWebmAudio } from './audioEncoder';
+import { HARDWARE_READBACK_BLOCKED_MESSAGE, createVideoFrameCapturer } from './videoFrameCapture';
 import {
+  type HiddenVideoHandle,
   type InspectedVideo,
   type SeekableVideo,
   type VideoAudioHints,
   type VideoElementWithAudioHints,
+  createHiddenVideoElement,
   ensureVideoReadyForSeek,
   inspectVideoFile,
   probeHasAudio,
@@ -28,10 +31,12 @@ import { type MuxableChunk, encodeAndMuxWebm, interleaveWebmChunks } from './web
 
 export { type EncodedAudioResult, prepareWebmAudio, sliceAndResampleTo48kHz } from './audioEncoder';
 export {
+  type HiddenVideoHandle,
   type InspectedVideo,
   type SeekableVideo,
   type VideoAudioHints,
   type VideoElementWithAudioHints,
+  createHiddenVideoElement,
   ensureVideoReadyForSeek,
   inspectVideoFile,
   probeHasAudio,
@@ -50,28 +55,6 @@ export interface ConvertVideoParams {
   workerClient: EncoderWorkerClient;
   signal: AbortSignal;
   onProgress: (progress: ConversionProgress) => void;
-}
-
-async function canvasToWebpBytes(canvas: HTMLCanvasElement, quality: number): Promise<ArrayBuffer> {
-  const blob = await new Promise<Blob | null>((resolve) => {
-    canvas.toBlob((result) => resolve(result), 'image/webp', quality);
-  });
-  if (!blob || blob.type !== 'image/webp') {
-    throw new Error('Browser failed to encode a WebP frame.');
-  }
-  return blob.arrayBuffer();
-}
-
-function getTransferableRgbaBuffer(imageData: ImageData): ArrayBuffer {
-  const data = imageData.data;
-  if (
-    data.byteOffset === 0 &&
-    data.byteLength === data.buffer.byteLength &&
-    data.buffer instanceof ArrayBuffer
-  ) {
-    return data.buffer;
-  }
-  return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer;
 }
 
 export async function convertVideoInBrowser(params: ConvertVideoParams): Promise<ConversionResult> {
@@ -158,29 +141,34 @@ export async function convertVideoInBrowser(params: ConvertVideoParams): Promise
   signal.addEventListener('abort', onAbort, { once: true });
 
   const objectUrl = URL.createObjectURL(file);
-  const video = document.createElement('video');
-  video.preload = 'auto';
-  video.muted = true;
-  video.playsInline = true;
-  video.src = objectUrl;
+  const hidden = createHiddenVideoElement(objectUrl);
+  const { video } = hidden;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = estimate.width;
-  canvas.height = estimate.height;
-  const ctx = canvas.getContext('2d', { willReadFrequently: settings.format === 'GIF' });
+  const capturer = createVideoFrameCapturer(
+    estimate.width,
+    estimate.height,
+    settings.format === 'GIF',
+    { totalFrames },
+  );
+
+  let webmCanvas: HTMLCanvasElement | null = null;
 
   try {
-    if (!ctx) {
-      throw new Error('Canvas 2D context is unavailable.');
-    }
-
     await ensureVideoReadyForSeek(video, signal);
 
     if (settings.format === 'WEBM') {
+      webmCanvas = document.createElement('canvas');
+      webmCanvas.width = estimate.width;
+      webmCanvas.height = estimate.height;
+      const ctx = webmCanvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Canvas 2D context is unavailable.');
+      }
       await encodeAndMuxWebm({
         video,
-        canvas,
+        canvas: webmCanvas,
         ctx,
+        capturer,
         timestampsUs,
         settings,
         estimate,
@@ -191,21 +179,28 @@ export async function convertVideoInBrowser(params: ConvertVideoParams): Promise
         onProgress,
       });
     } else {
+      let anyOpaqueFrame = false;
+      const webpQuality = settings.quality / 100;
+
       for (let i = 0; i < totalFrames; i++) {
         throwIfAborted(signal);
         const tsUs = timestampsUs[i] ?? 0;
         await seekVideo(video, tsUs / 1_000_000, signal);
-        ctx.drawImage(video, 0, 0, estimate.width, estimate.height);
 
         if (settings.format === 'GIF') {
+          const captured = await capturer.captureRgba(video);
+          if (captured.hasOpaquePixels) anyOpaqueFrame = true;
           const delayMs = gifFrameDelaysMs?.[i] ?? 40;
-          const imageData = ctx.getImageData(0, 0, estimate.width, estimate.height);
-          await job.sendGifFrame(i, getTransferableRgbaBuffer(imageData), delayMs, settings.dither);
+          await job.sendGifFrame(i, captured.buffer, delayMs, settings.dither);
         } else {
-          const webpQuality = settings.quality / 100;
-          const webpBuffer = await canvasToWebpBytes(canvas, webpQuality);
-          await job.sendWebpFrame(i, webpBuffer, webpFrameDurationMs);
+          const captured = await capturer.captureWebp(video, webpQuality);
+          if (captured.hasOpaquePixels) anyOpaqueFrame = true;
+          await job.sendWebpFrame(i, captured.buffer, webpFrameDurationMs);
         }
+      }
+
+      if (totalFrames > 0 && !anyOpaqueFrame) {
+        throw new Error(HARDWARE_READBACK_BLOCKED_MESSAGE);
       }
     }
 
@@ -235,10 +230,11 @@ export async function convertVideoInBrowser(params: ConvertVideoParams): Promise
     throw err;
   } finally {
     signal.removeEventListener('abort', onAbort);
-    canvas.width = 0;
-    canvas.height = 0;
-    video.removeAttribute('src');
-    video.load();
-    URL.revokeObjectURL(objectUrl);
+    capturer.dispose();
+    if (webmCanvas) {
+      webmCanvas.width = 0;
+      webmCanvas.height = 0;
+    }
+    hidden.cleanup();
   }
 }

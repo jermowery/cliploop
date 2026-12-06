@@ -178,9 +178,27 @@ test.describe('ClipLoop PWA E2E', () => {
           el.addEventListener('load', () => resolve(), { once: true });
         });
       }
-      return { width: el.naturalWidth, height: el.naturalHeight };
+      const c = document.createElement('canvas');
+      c.width = el.naturalWidth;
+      c.height = el.naturalHeight;
+      const ctx = c.getContext('2d');
+      let hasNonBlackPixels = false;
+      if (ctx) {
+        ctx.drawImage(el, 0, 0);
+        const data = ctx.getImageData(0, 0, c.width, c.height).data;
+        for (let i = 0; i < data.length; i += 64) {
+          if (
+            (data[i + 3] ?? 0) > 0 &&
+            ((data[i] ?? 0) > 0 || (data[i + 1] ?? 0) > 0 || (data[i + 2] ?? 0) > 0)
+          ) {
+            hasNonBlackPixels = true;
+            break;
+          }
+        }
+      }
+      return { width: el.naturalWidth, height: el.naturalHeight, hasNonBlackPixels };
     });
-    expect(dims).toEqual({ width: 480, height: 360 });
+    expect(dims).toEqual({ width: 480, height: 360, hasNonBlackPixels: true });
 
     await maybeCaptureScreenshot(page, 'result-light.png');
 
@@ -221,9 +239,27 @@ test.describe('ClipLoop PWA E2E', () => {
           el.addEventListener('load', () => resolve(), { once: true });
         });
       }
-      return { width: el.naturalWidth, height: el.naturalHeight };
+      const c = document.createElement('canvas');
+      c.width = el.naturalWidth;
+      c.height = el.naturalHeight;
+      const ctx = c.getContext('2d');
+      let hasNonBlackPixels = false;
+      if (ctx) {
+        ctx.drawImage(el, 0, 0);
+        const data = ctx.getImageData(0, 0, c.width, c.height).data;
+        for (let i = 0; i < data.length; i += 64) {
+          if (
+            (data[i + 3] ?? 0) > 0 &&
+            ((data[i] ?? 0) > 0 || (data[i + 1] ?? 0) > 0 || (data[i + 2] ?? 0) > 0)
+          ) {
+            hasNonBlackPixels = true;
+            break;
+          }
+        }
+      }
+      return { width: el.naturalWidth, height: el.naturalHeight, hasNonBlackPixels };
     });
-    expect(dims).toEqual({ width: 640, height: 480 });
+    expect(dims).toEqual({ width: 640, height: 480, hasNonBlackPixels: true });
 
     const downloadPromise = page.waitForEvent('download');
     await page.getByTestId('save_button').click();
@@ -408,5 +444,137 @@ test.describe('ClipLoop PWA E2E', () => {
     expect(downloadedBytes.subarray(0, 6).toString('ascii')).toBe('GIF89a');
 
     await context.setOffline(false);
+  });
+
+  test('webglFallback_capturesUprightNonBlackGifAndWebpWhenCanvas2dVideoReadbackFails', async ({
+    page,
+  }) => {
+    // Simulate Firefox for Android (GeckoView) SurfaceTextureImage::GetAsSourceSurface bug
+    // where CanvasRenderingContext2D.drawImage(HTMLVideoElement) writes zeroed black pixels.
+    await page.addInitScript(() => {
+      const desc = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'drawImage');
+      const origFn = desc?.value;
+      if (typeof origFn !== 'function') return;
+      Object.defineProperty(CanvasRenderingContext2D.prototype, 'drawImage', {
+        configurable: true,
+        writable: true,
+        value: function drawImageShim(
+          this: CanvasRenderingContext2D,
+          source: CanvasImageSource,
+          ...rest: number[]
+        ): void {
+          if (source instanceof HTMLVideoElement) {
+            return;
+          }
+          Reflect.apply(origFn, this, [source, ...rest]);
+        },
+      });
+    });
+
+    await page.goto('./');
+
+    // Synthesize a top-red / bottom-blue video so any vertical flip bug fails immediately.
+    const splitVideoBytes = await page.evaluate(async () => {
+      const width = 320;
+      const height = 240;
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('2D context unavailable');
+
+      const stream = canvas.captureStream(15);
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+      const stopped = new Promise<void>((resolve) => {
+        recorder.onstop = () => resolve();
+      });
+
+      recorder.start(100);
+      for (let f = 0; f < 10; f++) {
+        ctx.fillStyle = '#ff2020';
+        ctx.fillRect(0, 0, width, height / 2);
+        ctx.fillStyle = '#2040ff';
+        ctx.fillRect(0, height / 2, width, height / 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect((f * 24) % 240, 20, 40, 40);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      recorder.stop();
+      await stopped;
+      stream.getTracks().forEach((t) => t.stop());
+
+      const blob = new Blob(chunks, { type: 'video/webm' });
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    });
+
+    await page.getByTestId('video_file_input').setInputFiles({
+      name: 'split-orientation.webm',
+      mimeType: 'video/webm',
+      buffer: Buffer.from(splitVideoBytes),
+    });
+    await expect(page.getByTestId('convert_button')).toBeVisible({ timeout: 15_000 });
+
+    const sampleSplitPreview = async (selector: string) =>
+      page.evaluate(async (sel) => {
+        const img = document.querySelector<HTMLImageElement>(sel);
+        if (!img) return null;
+        if (!img.complete) {
+          await new Promise<void>((resolve) => {
+            img.addEventListener('load', () => resolve(), { once: true });
+          });
+        }
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        if (!ctx) return null;
+        ctx.drawImage(img, 0, 0);
+        const topPixel = ctx.getImageData(
+          Math.floor(c.width / 2),
+          Math.floor(c.height * 0.25),
+          1,
+          1,
+        ).data;
+        const bottomPixel = ctx.getImageData(
+          Math.floor(c.width / 2),
+          Math.floor(c.height * 0.75),
+          1,
+          1,
+        ).data;
+        return {
+          width: c.width,
+          height: c.height,
+          topRedDominant: (topPixel[0] ?? 0) > (topPixel[2] ?? 0) + 50,
+          bottomBlueDominant: (bottomPixel[2] ?? 0) > (bottomPixel[0] ?? 0) + 50,
+        };
+      }, selector);
+
+    // Editor thumbnail must recover via WebGL with upright orientation.
+    const thumbOrientation = await sampleSplitPreview('.thumb-img');
+    expect(thumbOrientation?.topRedDominant).toBe(true);
+    expect(thumbOrientation?.bottomBlueDominant).toBe(true);
+
+    // GIF via WebGL texImage2D + unflipped readPixels must be non-black and upright.
+    await page.getByTestId('convert_button').click();
+    await expect(page.getByRole('heading', { name: 'GIF Ready' })).toBeVisible({ timeout: 30_000 });
+    const gifOrientation = await sampleSplitPreview('[data-testid="result_image_preview"]');
+    expect(gifOrientation?.topRedDominant).toBe(true);
+    expect(gifOrientation?.bottomBlueDominant).toBe(true);
+
+    // WebP via WebGL texImage2D + flipped u_flipY + toBlob must be non-black and upright.
+    await page.getByTestId('edit_settings_button').click();
+    await page.getByTestId('confirm_discard_button').click();
+    await page.getByTestId('format_WEBP').click();
+    await page.getByTestId('convert_button').click();
+    await expect(page.getByRole('heading', { name: 'WebP Ready' })).toBeVisible({
+      timeout: 30_000,
+    });
+    const webpOrientation = await sampleSplitPreview('[data-testid="result_image_preview"]');
+    expect(webpOrientation?.topRedDominant).toBe(true);
+    expect(webpOrientation?.bottomBlueDominant).toBe(true);
   });
 });

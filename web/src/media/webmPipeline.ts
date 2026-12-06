@@ -5,6 +5,7 @@ import type { ClipLoopCore } from '../wasm/wasmBridge';
 import type { WorkerJobHandle } from '../worker/encoderClient';
 import type { EncodedAudioResult } from './audioEncoder';
 import { selectVp9CodecString } from './capabilities';
+import type { VideoFrameCapturer } from './videoFrameCapture';
 import { seekVideo, throwIfAborted, type SeekableVideo } from './videoSeek';
 
 export type MuxableChunk =
@@ -86,6 +87,7 @@ export interface EncodeWebmParams {
   video: SeekableVideo & CanvasImageSource;
   canvas: CanvasImageSource;
   ctx: Pick<CanvasRenderingContext2D, 'drawImage'>;
+  capturer?: VideoFrameCapturer;
   timestampsUs: Float64Array;
   settings: ConversionSettings;
   estimate: OutputEstimate;
@@ -101,6 +103,7 @@ export async function encodeAndMuxWebm(params: EncodeWebmParams): Promise<void> 
     video,
     canvas,
     ctx,
+    capturer,
     timestampsUs,
     settings,
     estimate,
@@ -174,7 +177,11 @@ export async function encodeAndMuxWebm(params: EncodeWebmParams): Promise<void> 
       await waitForVideoEncoderDrain(videoEncoder, signal);
       const tsUs = timestampsUs[i] ?? 0;
       await seekVideo(video, tsUs / 1_000_000, signal);
-      ctx.drawImage(video, 0, 0, estimate.width, estimate.height);
+      if (capturer && video instanceof HTMLVideoElement && canvas instanceof HTMLCanvasElement) {
+        await capturer.drawToCanvas(video, canvas, ctx);
+      } else {
+        ctx.drawImage(video, 0, 0, estimate.width, estimate.height);
+      }
 
       const relativeUs = Math.max(0, Math.round(tsUs - startUs));
       const videoFrame = new VideoFrame(canvas, {
