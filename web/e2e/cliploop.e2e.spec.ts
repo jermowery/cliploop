@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
 
-const SCREENSHOT_DIR =
-  '/home/jermowery/.gemini/antigravity/brain/0690125f-09e9-41bb-95c8-fa5aa41b1ea2';
+const SCREENSHOT_DIR = process.env.CLIPLOOP_E2E_SCREENSHOT_DIR;
+
+async function maybeCaptureScreenshot(page: Page, fileName: string): Promise<void> {
+  if (!SCREENSHOT_DIR) return;
+  await page.screenshot({ path: join(SCREENSHOT_DIR, fileName), fullPage: true });
+}
 
 async function createSyntheticVideoBuffer(
   page: Page,
@@ -81,7 +86,7 @@ test.describe('ClipLoop PWA E2E', () => {
     await page.emulateMedia({ colorScheme: 'light' });
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Convert Videos Offline' })).toBeVisible();
-    await page.screenshot({ path: `${SCREENSHOT_DIR}/home-light.png`, fullPage: true });
+    await maybeCaptureScreenshot(page, 'home-light.png');
 
     await uploadSyntheticVideo(page, { width: 800, height: 600, durationMs: 1_100 });
 
@@ -91,7 +96,7 @@ test.describe('ClipLoop PWA E2E', () => {
     await expect(page.getByTestId('estimated_size_value')).toContainText('~');
     await expect(page.getByTestId('playback_performance_warning')).toBeHidden();
 
-    await page.screenshot({ path: `${SCREENSHOT_DIR}/editor-light.png`, fullPage: true });
+    await maybeCaptureScreenshot(page, 'editor-light.png');
 
     // Exceeding GIF 480px threshold reveals the Playback Performance Warning card.
     await page.getByTestId('preset_720').click();
@@ -114,7 +119,7 @@ test.describe('ClipLoop PWA E2E', () => {
       return Boolean(el && el.complete && el.naturalWidth > 0);
     });
 
-    await page.screenshot({ path: `${SCREENSHOT_DIR}/result-light.png`, fullPage: true });
+    await maybeCaptureScreenshot(page, 'result-light.png');
 
     const downloadPromise = page.waitForEvent('download');
     await page.getByTestId('save_button').click();
