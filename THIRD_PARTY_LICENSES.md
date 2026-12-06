@@ -21,3 +21,23 @@ Test-only dependencies (not shipped in release builds):
 - **Robolectric** (`org.robolectric:robolectric`) — MIT License
 - **KotlinX Coroutines Test** (`org.jetbrains.kotlinx:kotlinx-coroutines-test`) — Apache-2.0
 - **AndroidX Test / Espresso** (`androidx.test.*`) — Apache-2.0
+
+## Web PWA Runtime & Build Tooling
+
+The Offline Web PWA (`web/`) shares ClipLoop's pure-Kotlin encoders compiled to WebAssembly (WasmGC) with no custom native C/C++ libraries and no runtime JavaScript UI frameworks.
+
+Runtime libraries included in the built Web PWA bundle (`web/dist/`):
+
+- **Kotlin/Wasm Standard Library** (`org.jetbrains.kotlin:kotlin-stdlib-wasm-js` via `:shared` WasmGC output) — Copyright JetBrains s.r.o. and Kotlin Programming Language contributors — Apache-2.0
+- **Workbox Service Worker Runtime** (generated via `vite-plugin-pwa` / `workbox-window` / `workbox-precaching`) — Copyright Google LLC — MIT License
+
+Build, linting, and test tooling (dev-only, not shipped in the runtime bundle):
+
+- **Vite** (`vite`) — MIT License
+- **vite-plugin-pwa** (`vite-plugin-pwa`) — MIT License
+- **TypeScript** (`typescript`) — Apache-2.0
+- **Oxc (`oxlint`, `oxfmt`)** — MIT License
+- **Stylelint & `stylelint-config-standard`** (`stylelint`, `stylelint-config-standard`) — MIT License
+- **Happy DOM** (`happy-dom`, `@happy-dom/global-registrator`) — MIT License
+- **Testing Library** (`@testing-library/dom`, `@testing-library/jest-dom`) — MIT License
+- **Playwright** (`@playwright/test`) — Apache-2.0

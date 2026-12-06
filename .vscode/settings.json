@@ -8,9 +8,38 @@
   "editor.detectIndentation": false,
   "editor.rulers": [100],
   "editor.renderWhitespace": "boundary",
+  "oxc.typeAware": true,
+  "css.validate": false,
+  "stylelint.validate": ["css"],
+  "stylelint.configBasedir": "${workspaceFolder}/web",
   "[kotlin]": {
     "editor.tabSize": 4,
     "editor.rulers": [100]
+  },
+  "[typescript]": {
+    "editor.tabSize": 2,
+    "editor.defaultFormatter": "oxc.oxc-vscode",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.oxc": "explicit"
+    }
+  },
+  "[javascript]": {
+    "editor.tabSize": 2,
+    "editor.defaultFormatter": "oxc.oxc-vscode",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.oxc": "explicit"
+    }
+  },
+  "[css]": {
+    "editor.tabSize": 2,
+    "editor.defaultFormatter": "oxc.oxc-vscode",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.oxc": "explicit",
+      "source.fixAll.stylelint": "explicit"
+    }
   },
   "[xml]": {
     "editor.tabSize": 2
@@ -22,13 +51,28 @@
     "editor.tabSize": 2
   },
   "[html]": {
-    "editor.tabSize": 2
+    "editor.tabSize": 2,
+    "editor.defaultFormatter": "oxc.oxc-vscode",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.oxc": "explicit"
+    }
   },
   "[json]": {
-    "editor.tabSize": 2
+    "editor.tabSize": 2,
+    "editor.defaultFormatter": "oxc.oxc-vscode",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.oxc": "explicit"
+    }
   },
   "[jsonc]": {
-    "editor.tabSize": 2
+    "editor.tabSize": 2,
+    "editor.defaultFormatter": "oxc.oxc-vscode",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.oxc": "explicit"
+    }
   },
   "[markdown]": {
     "files.trimTrailingWhitespace": false,
@@ -38,13 +82,21 @@
     "**/build/**": true,
     "**/.gradle/**": true,
     "**/.kotlin/**": true,
-    "**/.jj/**": true
+    "**/.jj/**": true,
+    "**/web/node_modules/**": true,
+    "**/web/dist/**": true,
+    "**/web/playwright-report/**": true,
+    "**/web/test-results/**": true
   },
   "search.exclude": {
     "**/build": true,
     "**/.gradle": true,
     "**/.kotlin": true,
-    "**/.jj": true
+    "**/.jj": true,
+    "**/web/node_modules": true,
+    "**/web/dist": true,
+    "**/web/playwright-report": true,
+    "**/web/test-results": true
   },
   "files.exclude": {
     "**/.gradle": true,

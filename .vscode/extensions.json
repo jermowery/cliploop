@@ -8,10 +8,16 @@
     "tamasfe.even-better-toml",
     "github.vscode-github-actions",
     "timonwong.shellcheck",
-    "ms-python.python"
+    "ms-python.python",
+    "oxc.oxc-vscode",
+    "oven.bun-vscode",
+    "ms-playwright.playwright",
+    "stylelint.vscode-stylelint"
   ],
   "unwantedRecommendations": [
     "jetbrains.kotlin",
-    "fwcd.kotlin"
+    "fwcd.kotlin",
+    "dbaeumer.vscode-eslint",
+    "esbenp.prettier-vscode"
   ]
 }

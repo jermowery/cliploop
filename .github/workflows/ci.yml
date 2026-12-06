@@ -17,9 +17,10 @@ jobs:
         run: |
           MISSING_SPDX=$(
             {
-              find app/src -name "*.kt" -print0
-              find scripts -maxdepth 1 \( -name "*.sh" -o -name "*.py" \) -print0
-            } | xargs -0 grep -LE "SPDX-License-Identifier: (GPL-3\.0-or-later|Apache-2\.0)" || true
+              find app/src shared/src -type f -name "*.kt" -print0
+              find web/src web/e2e -type f -name "*.ts" ! -name "*.d.ts" -print0
+              find scripts -type f \( -name "*.sh" -o -name "*.py" -o -path "scripts/hooks/*" \) -print0
+            } | xargs -0 -r grep -LE "SPDX-License-Identifier: (GPL-3\.0-or-later|Apache-2\.0)" || true
           )
           if [[ -n "$MISSING_SPDX" ]]; then
             echo "Missing SPDX-License-Identifier header in:" >&2
@@ -40,10 +41,13 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run formatting, static analysis, unit tests, and strict lint
-        run: ./gradlew spotlessCheck detekt testDebugUnitTest lintDebug --stacktrace
+        run: ./gradlew spotlessCheck detekt :shared:jvmTest testDebugUnitTest lintDebug --stacktrace
 
-      - name: Build debug APK and release AAB
-        run: ./gradlew assembleDebug bundleRelease --stacktrace
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Build release AAB
+        run: ./gradlew bundleRelease --stacktrace
 
       - name: Verify Play Store compliance (16 KB ELF alignment and zero sensitive permissions)
         run: |
@@ -109,6 +113,8 @@ jobs:
           path: |
             app/build/reports/
             app/build/test-results/
+            shared/build/reports/
+            shared/build/test-results/
 
   instrumented-e2e:
     runs-on: ubuntu-latest
@@ -149,3 +155,57 @@ jobs:
           path: |
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
+
+  web-test-and-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install web dependencies
+        working-directory: web
+        run: bun install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: bunx playwright install --with-deps chromium
+
+      - name: Build and test shared Kotlin/Wasm library
+        run: |
+          CHROME_BIN="$(cd web && bun -e "import { chromium } from '@playwright/test'; console.log(chromium.executablePath())")"
+          export CHROME_BIN
+          ./gradlew :shared:wasmJsBrowserTest :shared:wasmJsBrowserProductionLibraryDistribution --no-daemon
+
+      - name: Run format check, lint, typecheck, unit tests, and build
+        working-directory: web
+        run: |
+          bun run format:check
+          bun run lint
+          bun run typecheck
+          bun test
+          bun run build
+
+      - name: Run Playwright E2E tests
+        working-directory: web
+        run: bun run test:e2e
+
+      - name: Upload Playwright reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-playwright-reports
+          path: |
+            web/playwright-report/
+            web/test-results/

@@ -13,7 +13,7 @@ pluginManagement {
 }
 
 dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
     repositories {
         google {
             content {
@@ -32,4 +32,4 @@ plugins {
 
 rootProject.name = "ClipLoop"
 
-include(":app")
+include(":shared", ":app")

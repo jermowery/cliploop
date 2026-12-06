@@ -12,27 +12,30 @@
 </head>
 <body>
   <h1>Privacy Policy for ClipLoop</h1>
-  <p><strong>Effective Date:</strong> November 27, 2026</p>
+  <p><strong>Effective Date:</strong> November 27, 2026 (Updated December 5, 2026 for the Offline Web PWA)</p>
 
   <p>
-    ClipLoop (<code>dev.mowery.cliploop</code>) is free, open-source software licensed under the
-    GNU General Public License v3.0 or later. Your privacy is absolute: ClipLoop runs completely
-    offline on your device.
+    ClipLoop — both the Android application (<code>dev.mowery.cliploop</code>) and the Offline Web
+    PWA (<a href="https://mowery.dev/cliploop/app/">https://mowery.dev/cliploop/app/</a>) — is
+    free, open-source software licensed under the GNU General Public License v3.0 or later. Your
+    privacy is absolute: ClipLoop processes everything locally on your device and works 100%
+    offline.
   </p>
 
   <h2>1. Data Collection</h2>
   <p>
-    ClipLoop does <strong>not</strong> collect, store, transmit, or share any personal information,
-    usage analytics, crash telemetry, device identifiers, or media files.
+    ClipLoop does <strong>not</strong> collect, store, transmit, upload, or share any personal
+    information, usage analytics, crash telemetry, cookies, device identifiers, or media files on
+    either Android or the Web PWA.
   </p>
 
-  <h2>2. Network &amp; Permissions</h2>
+  <h2>2. Android App: Network &amp; Permissions</h2>
   <p>
-    ClipLoop does not request the <code>INTERNET</code> permission, media-library read
-    permissions, or external-storage write permissions, and never connects to any remote server.
-    Videos are read exclusively from the file you explicitly pick or share into the app via
-    Android's system file picker or share sheet, and converted files are written only to app cache
-    or your device gallery when you tap Save.
+    The ClipLoop Android app does not request the <code>INTERNET</code> permission, media-library
+    read permissions, or external-storage write permissions, and never connects to any remote
+    server. Videos are read exclusively from the file you explicitly pick or share into the app via
+    Android&apos;s system file picker or share sheet, and converted files are written only to app
+    cache or your device gallery when you tap Save.
   </p>
   <p>
     ClipLoop uses Android foreground service permissions (<code>FOREGROUND_SERVICE</code>,
@@ -43,18 +46,34 @@
     conversions work without it.
   </p>
 
-  <h2>3. Third-Party Advertising &amp; SDKs</h2>
+  <h2>3. Offline Web PWA: Local Processing, Storage &amp; Network</h2>
   <p>
-    ClipLoop contains zero advertisements, zero third-party analytics SDKs, and zero tracking libraries.
+    The ClipLoop Web PWA (<code>https://mowery.dev/cliploop/app/</code>) runs 100% locally in your
+    browser memory and a dedicated Web Worker using Kotlin/Wasm and built-in browser media APIs
+    (<code>&lt;video&gt;</code>, Canvas, and WebCodecs). Your source videos and converted outputs
+    never leave your device and are never uploaded to any server.
+  </p>
+  <p>
+    The Web PWA sets <strong>zero cookies</strong>, uses <strong>zero analytics or tracking
+    scripts</strong>, and makes <strong>zero network requests</strong> during video conversion. A
+    standard Service Worker caches only the static application shell (HTML, CSS, JavaScript, Wasm,
+    and icons) in your browser so the app works completely offline after the first load. Converted
+    GIF, WebP, or WebM files are saved locally only when you click Download or Share.
   </p>
 
-  <h2>4. Children's Privacy</h2>
+  <h2>4. Third-Party Advertising &amp; SDKs</h2>
   <p>
-    Because ClipLoop collects no data whatsoever from any user, it complies with children's privacy
-    regulations by design.
+    Both the Android app and the Web PWA contain zero advertisements, zero third-party analytics
+    SDKs, and zero tracking libraries.
   </p>
 
-  <h2>5. Contact</h2>
+  <h2>5. Children&apos;s Privacy</h2>
+  <p>
+    Because ClipLoop collects no data whatsoever from any user, it complies with children&apos;s
+    privacy regulations by design.
+  </p>
+
+  <h2>6. Contact</h2>
   <p>
     If you have questions about this privacy policy or the source code, contact
     <a href="mailto:jeremy@mowery.dev">jeremy@mowery.dev</a> or open an issue at

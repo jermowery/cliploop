@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import dev.mowery.cliploop.R
 import dev.mowery.cliploop.conversion.gif.GifEncoder
+import dev.mowery.cliploop.conversion.io.asByteSink
 import dev.mowery.cliploop.conversion.util.GeometryUtils
 import dev.mowery.cliploop.conversion.webp.WebpAnimFrame
 import dev.mowery.cliploop.conversion.webp.WebpAnimMuxer
@@ -94,7 +95,8 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
             val argbPixels = IntArray(targetWidth * targetHeight)
 
             BufferedOutputStream(FileOutputStream(outputFile), 64 * 1024).use { out ->
-                GifEncoder(out, targetWidth, targetHeight, settings.loopCount).use { encoder ->
+                GifEncoder(out.asByteSink(), targetWidth, targetHeight, settings.loopCount).use {
+                    encoder ->
                     VideoFrameExtractor.extractFrames(
                         context = appContext,
                         uri = metadata.uri,
@@ -178,7 +180,7 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
                     canvasHeight = targetHeight,
                     loopCount = settings.loopCount,
                     frames = frames,
-                    output = out,
+                    output = out.asByteSink(),
                 )
             }
 

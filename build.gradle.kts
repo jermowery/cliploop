@@ -2,18 +2,19 @@ plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.compose.compiler) apply false
     alias(libs.plugins.detekt) apply false
+    alias(libs.plugins.kotlin.multiplatform) apply false
     alias(libs.plugins.spotless)
 }
 
 spotless {
     kotlin {
-        target("app/src/**/*.kt")
+        target("app/src/**/*.kt", "shared/src/**/*.kt")
         targetExclude("**/build/**")
         ktfmt(libs.versions.ktfmt.get()).kotlinlangStyle()
     }
 
     kotlinGradle {
-        target("*.gradle.kts", "app/*.gradle.kts")
+        target("*.gradle.kts", "app/*.gradle.kts", "shared/*.gradle.kts")
         targetExclude("**/build/**")
         ktfmt(libs.versions.ktfmt.get()).kotlinlangStyle()
     }

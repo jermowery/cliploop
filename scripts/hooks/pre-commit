@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+
+ROOT_DIR="$(git rev-parse --show-toplevel)"
+cd "$ROOT_DIR"
+
+mapfile -t STAGED_FILES < <(git diff --cached --name-only --diff-filter=ACMR)
+if [[ ${#STAGED_FILES[@]} -eq 0 ]]; then
+  exit 0
+fi
+
+ensure_java() {
+  if [[ -z "${JAVA_HOME:-}" && -d "$HOME/.local/jdks/temurin-21" ]]; then
+    export JAVA_HOME="$HOME/.local/jdks/temurin-21"
+    export PATH="$JAVA_HOME/bin:$PATH"
+  fi
+}
+
+ensure_bun() {
+  if ! command -v bun >/dev/null 2>&1; then
+    for bin_dir in "$HOME/.bun/bin" "$HOME/.nvm/versions/node/v26.11.1/bin"; do
+      if [[ -d "$bin_dir" && ":$PATH:" != *":$bin_dir:"* ]]; then
+        export PATH="$bin_dir:$PATH"
+      fi
+    done
+  fi
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "Error: bun is required for staged web/ checks but was not found on PATH." >&2
+    exit 1
+  fi
+}
+
+SPDX_MISSING=()
+HAS_KOTLIN=false
+HAS_WEB=false
+
+for path in "${STAGED_FILES[@]}"; do
+  case "$path" in
+    *.kt|*.kts)
+      HAS_KOTLIN=true
+      ;;
+  esac
+  if [[ "$path" == web/* ]]; then
+    HAS_WEB=true
+  fi
+
+  case "$path" in
+    *.d.ts)
+      ;;
+    *.kt|*.ts|*.sh|*.py|scripts/hooks/*)
+      if ! git show ":$path" | grep -qE "SPDX-License-Identifier: (GPL-3\.0-or-later|Apache-2\.0)"; then
+        SPDX_MISSING+=("$path")
+      fi
+      ;;
+  esac
+
+  case "$path" in
+    *.sh|scripts/hooks/*)
+      git show ":$path" | bash -n
+      ;;
+  esac
+done
+
+if [[ ${#SPDX_MISSING[@]} -gt 0 ]]; then
+  echo "Error: Missing SPDX-License-Identifier header in staged file(s):" >&2
+  printf '  %s\n' "${SPDX_MISSING[@]}" >&2
+  exit 1
+fi
+
+if [[ "$HAS_KOTLIN" == true ]]; then
+  ensure_java
+  echo "==> [pre-commit] Running Spotless check for staged Kotlin/Gradle files..."
+  ./gradlew spotlessCheck --no-daemon
+fi
+
+if [[ "$HAS_WEB" == true && -f "$ROOT_DIR/web/package.json" ]]; then
+  ensure_bun
+  if [[ ! -d "$ROOT_DIR/shared/build/dist/wasmJs/productionLibrary" ]]; then
+    ensure_java
+    echo "==> [pre-commit] Building :shared Kotlin/Wasm library for typecheck..."
+    ./gradlew :shared:wasmJsBrowserProductionLibraryDistribution --no-daemon
+  fi
+
+  echo "==> [pre-commit] Running Oxfmt, Oxlint/Stylelint, and TypeScript checks for staged web/ files..."
+  (
+    cd "$ROOT_DIR/web"
+    bun run format:check
+    bun run lint
+    bun run typecheck
+  )
+fi

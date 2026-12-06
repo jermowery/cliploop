@@ -9,10 +9,32 @@
     body { max-width: 920px; margin: 2.5rem auto; padding: 0 1.25rem; line-height: 1.6; }
     header { border-bottom: 1px solid #8884; padding-bottom: 1rem; margin-bottom: 1.5rem; }
     h1 { margin-bottom: 0.25rem; }
-    .badge { display: inline-block; padding: 0.2rem 0.6rem; border-radius: 999px; background: #0d4f5c; color: #fff; font-size: 0.85rem; }
+    .badge { display: inline-block; padding: 0.2rem 0.6rem; border-radius: 999px; background: #0d4f5c; color: #fff; font-size: 0.85rem; margin-right: 0.35rem; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; align-items: center; }
+    .cta-primary {
+      display: inline-block;
+      padding: 0.65rem 1.25rem;
+      border-radius: 10px;
+      background: #0d4f5c;
+      color: #fff;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid #0d4f5c;
+    }
+    .cta-primary:hover, .cta-primary:focus-visible { background: #146c7e; border-color: #146c7e; }
+    .cta-secondary {
+      display: inline-block;
+      padding: 0.65rem 1.1rem;
+      border-radius: 10px;
+      border: 1px solid #8886;
+      text-decoration: none;
+      font-weight: 500;
+    }
     a { color: #146c7e; }
     @media (prefers-color-scheme: dark) {
       a { color: #6ad0e4; }
+      .cta-primary { background: #146c7e; color: #fff; border-color: #6ad0e4; }
+      .cta-primary:hover, .cta-primary:focus-visible { background: #1b859a; }
     }
     .gallery-grid {
       display: grid;
@@ -44,7 +66,15 @@
     <h1>ClipLoop</h1>
     <span class="badge">GPL-3.0-or-later</span>
     <span class="badge">100% Offline</span>
-    <p>Convert videos on Android into Animated GIF, Animated WebP, or WebM with zero ads and zero telemetry.</p>
+    <span class="badge">Android &amp; Web PWA</span>
+    <p>
+      Convert videos on Android or directly in your browser into Animated GIF, Animated WebP, or
+      WebM with zero uploads, zero ads, and zero telemetry.
+    </p>
+    <div class="cta-row">
+      <a class="cta-primary" href="./app/">Open Web App (Offline PWA)</a>
+      <a class="cta-secondary" href="https://github.com/jermowery/cliploop">View Source on GitHub</a>
+    </div>
   </header>
 
   <main>
@@ -83,13 +113,15 @@
 
     <h2>Highlights</h2>
     <ul>
+      <li><strong>Offline Web PWA (<code>./app/</code>):</strong> Runs 100% locally in your browser using ClipLoop&apos;s Kotlin/Wasm (WasmGC) encoders + browser media APIs (Canvas &amp; WebCodecs) inside a Web Worker — zero uploads, zero cookies, and works offline once cached.</li>
       <li><strong>Formats:</strong> Animated GIF (Median Cut + Floyd-Steinberg dithering), Animated WebP (lossy/lossless), and WebM (VP8/VP9).</li>
-      <li><strong>Flexible input:</strong> Pick videos inside the app or send them from any app via the Android Share Menu.</li>
-      <li><strong>Minimal permissions &amp; zero network access:</strong> No <code>INTERNET</code>, no media-library, and no storage permissions — no trackers, no analytics. Uses a foreground service during active conversions so switching apps won&apos;t interrupt encoding, with an optional progress notification button on Android 13+.</li>
+      <li><strong>Flexible input on Android &amp; Web:</strong> Pick videos inside the app or send them via the Android Share Menu (and Web Share Target when installed as a PWA).</li>
+      <li><strong>Minimal Android permissions &amp; zero network access:</strong> No <code>INTERNET</code>, no media-library, and no storage permissions — no trackers, no analytics. Uses a foreground service during active conversions so switching apps won&apos;t interrupt encoding, with an optional progress notification button on Android 13+.</li>
     </ul>
 
     <h2>Links</h2>
     <ul>
+      <li><a href="./app/">Open Web App (Offline PWA)</a></li>
       <li><a href="https://github.com/jermowery/cliploop">Source Code on GitHub</a></li>
       <li><a href="./privacy-policy.html">Privacy Policy</a></li>
       <li><a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU General Public License v3.0</a></li>
