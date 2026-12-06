@@ -36,16 +36,6 @@ export function formatDuration(ms: number): string {
   return `${minutes}:${secPadded}.${tenths}`;
 }
 
-export function formatSpokenDuration(ms: number): string {
-  const { minutes, seconds, tenths } = decomposeDuration(ms);
-  const secondsText = `${seconds}.${tenths} seconds`;
-  if (minutes > 0) {
-    const minutesUnit = minutes === 1 ? 'minute' : 'minutes';
-    return `${minutes} ${minutesUnit} ${secondsText}`;
-  }
-  return secondsText;
-}
-
 export function formatRemainingTime(remainingMs: number): string {
   if (remainingMs < 1_000) {
     return '< 1s remaining';
@@ -76,6 +66,13 @@ export function formatFrameCount(count: number): string {
 }
 
 export function buildOutputFileName(sourceName: string, format: OutputFormat): string {
-  const baseName = sourceName.replace(/\.[^./\\]+$/, '').trim() || 'video';
+  const leafName = sourceName.split(/[/\\]/).pop() ?? '';
+  const withoutExt = leafName.replace(/\.[^.]+$/, '');
+  const sanitized = Array.from(withoutExt, (ch) =>
+    ch.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(ch) ? '_' : ch,
+  )
+    .join('')
+    .trim();
+  const baseName = sanitized || 'video';
   return `${baseName}.${FORMAT_META[format].fileExtension}`;
 }

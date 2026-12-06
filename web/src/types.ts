@@ -12,6 +12,9 @@ export type DiscardConfirmation =
   | 'DISCARD_UNSAVED_RESULT_TO_HOME'
   | 'LEAVE_EDITOR';
 
+export const APP_VERSION = '1.5.0';
+export const APP_TITLE_VERSION = `ClipLoop ${APP_VERSION}`;
+
 export interface VideoInfo {
   displayName: string;
   durationMs: number;
@@ -19,6 +22,7 @@ export interface VideoInfo {
   height: number;
   fileSizeBytes: number | null;
   hasAudio: boolean;
+  hasAudioConfirmed: boolean;
   mimeType: string;
 }
 
@@ -55,7 +59,7 @@ export interface ConversionProgress {
 
 export interface ConversionResult {
   format: OutputFormat;
-  bytes: Uint8Array;
+  blob: Blob;
   mimeType: string;
   fileName: string;
   width: number;
@@ -72,7 +76,6 @@ export interface BrowserCapabilities {
   webmVp9Supported: boolean;
   opusAudioSupported: boolean;
   webmSupported: boolean;
-  webCodecsSupported: boolean;
 }
 
 export interface AppState {
@@ -93,8 +96,10 @@ export interface AppState {
   pendingConfirmation: DiscardConfirmation | null;
   capabilities: BrowserCapabilities;
   isOffline: boolean;
+  swUpdateAvailable: boolean;
   gplLicenseText: string | null;
   apacheLicenseText: string | null;
+  workboxLicenseText: string | null;
 }
 
 export const FORMAT_META: Record<

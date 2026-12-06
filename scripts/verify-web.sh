@@ -6,39 +6,36 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 RUN_E2E=false
+SKIP_WASM_BROWSER_TEST=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --e2e)
       RUN_E2E=true
       shift
       ;;
+    --skip-wasm-browser-test)
+      SKIP_WASM_BROWSER_TEST=true
+      shift
+      ;;
     -h|--help)
-      echo "Usage: ./scripts/verify-web.sh [--e2e]"
+      echo "Usage: ./scripts/verify-web.sh [--e2e] [--skip-wasm-browser-test]"
       exit 0
       ;;
     *)
       echo "Error: Unknown argument: $1" >&2
-      echo "Usage: ./scripts/verify-web.sh [--e2e]" >&2
+      echo "Usage: ./scripts/verify-web.sh [--e2e] [--skip-wasm-browser-test]" >&2
       exit 2
       ;;
   esac
 done
 
-if [[ -z "${JAVA_HOME:-}" && -d "$HOME/.local/jdks/temurin-21" ]]; then
-  export JAVA_HOME="$HOME/.local/jdks/temurin-21"
-  export PATH="$JAVA_HOME/bin:$PATH"
-fi
+# shellcheck source=scripts/toolchain-env.sh
+source "$ROOT_DIR/scripts/toolchain-env.sh"
+ensure_java
+ensure_bun_and_node
 
 if ! command -v bun >/dev/null 2>&1; then
-  for bin_dir in "$HOME/.bun/bin" "$HOME/.nvm/versions/node/v26.11.1/bin"; do
-    if [[ -d "$bin_dir" && ":$PATH:" != *":$bin_dir:"* ]]; then
-      export PATH="$bin_dir:$PATH"
-    fi
-  done
-fi
-
-if ! command -v bun >/dev/null 2>&1; then
-  echo "Error: bun was not found on PATH (checked ~/.bun/bin and ~/.nvm/versions/node/v26.11.1/bin)." >&2
+  echo "Error: bun was not found on PATH (checked ~/.bun/bin and NVM)." >&2
   exit 1
 fi
 
@@ -80,16 +77,16 @@ resolve_chrome_bin() {
   return 1
 }
 
-if resolve_chrome_bin; then
+if [[ "$SKIP_WASM_BROWSER_TEST" == true ]]; then
+  echo "==> Skipping :shared:wasmJsBrowserTest (--skip-wasm-browser-test); building Kotlin/Wasm production library..."
+  ./gradlew :shared:wasmJsBrowserProductionLibraryDistribution --no-daemon
+elif resolve_chrome_bin; then
   echo "==> Running :shared:wasmJsBrowserTest (CHROME_BIN=$CHROME_BIN) and building Kotlin/Wasm production library..."
   ./gradlew :shared:wasmJsBrowserTest :shared:wasmJsBrowserProductionLibraryDistribution --no-daemon
 else
-  if [[ "$RUN_E2E" == true ]]; then
-    echo "Error: No Chrome/Playwright Chromium binary found for :shared:wasmJsBrowserTest / E2E." >&2
-    exit 1
-  fi
-  echo "==> Skipping :shared:wasmJsBrowserTest (no CHROME_BIN / Chromium found); building Kotlin/Wasm production library..."
-  ./gradlew :shared:wasmJsBrowserProductionLibraryDistribution --no-daemon
+  echo "Error: No Chrome/Chromium binary found for :shared:wasmJsBrowserTest." >&2
+  echo "Install Playwright Chromium (cd web && bunx playwright install chromium), set CHROME_BIN, or pass --skip-wasm-browser-test." >&2
+  exit 1
 fi
 
 cd "$ROOT_DIR/web"

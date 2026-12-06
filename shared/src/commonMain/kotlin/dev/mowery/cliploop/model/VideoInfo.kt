@@ -14,6 +14,14 @@ interface VideoDescriptor {
     val frameRate: Float?
     val hasAudio: Boolean
     val fileSizeBytes: Long?
+
+    /** Display width after applying [rotationDegrees]. */
+    val orientedWidth: Int
+        get() = GeometryUtils.effectiveDimensions(width, height, rotationDegrees).first
+
+    /** Display height after applying [rotationDegrees]. */
+    val orientedHeight: Int
+        get() = GeometryUtils.effectiveDimensions(width, height, rotationDegrees).second
 }
 
 /**
@@ -29,12 +37,4 @@ data class VideoInfo(
     override val frameRate: Float? = null,
     override val hasAudio: Boolean = false,
     override val fileSizeBytes: Long? = null,
-) : VideoDescriptor {
-    /** Display width after applying [rotationDegrees]. */
-    val orientedWidth: Int
-        get() = GeometryUtils.effectiveDimensions(width, height, rotationDegrees).first
-
-    /** Display height after applying [rotationDegrees]. */
-    val orientedHeight: Int
-        get() = GeometryUtils.effectiveDimensions(width, height, rotationDegrees).second
-}
+) : VideoDescriptor

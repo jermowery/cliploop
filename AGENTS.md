@@ -28,8 +28,8 @@
    - Android: `compileSdk = 36`, `targetSdk = 36`, `minSdk = 29`, JDK 21 (`jvmToolchain(17)`). AGP 9 has built-in Kotlin support — **do NOT apply `org.jetbrains.kotlin.android`** in `:app`.
    - `settings.gradle.kts` uses `RepositoriesMode.PREFER_PROJECT` (required by Kotlin/Wasm toolchains) and includes `:shared` and `:app`.
    - **Formatting:** Spotless + `ktfmt` (`kotlinlangStyle()`) enforces Kotlin (`app/src`, `shared/src`), Gradle `.kts`, XML, YAML, and config formatting; Oxfmt enforces `web/` formatting (`./scripts/format.sh`).
-   - **Static Analysis:** Detekt 2 + `io.nlopez.compose.rules:detekt` (`config/detekt/detekt.yml`) runs across `:app` and `:shared` (`./gradlew detekt :shared:detekt`). Keep warnings at zero — fix root causes instead of suppressing rules.
-   - **Web Linting & Typecheck:** `oxlint`, `stylelint`, and strict `tsc --noEmit` run via `cd web && bun run lint && bun run typecheck`.
+   - **Static Analysis:** Detekt 2 + `io.nlopez.compose.rules:detekt` (`config/detekt/detekt.yml`) runs across `:app` and `:shared` (`./gradlew detekt`; `:shared:detekt` also wires `detektTestJvm` and `detektWasmJsTestSourceSet`, while `:app:detekt` stays non-type-resolved). Keep warnings at zero — fix root causes instead of suppressing rules.
+   - **Web Linting & Typecheck:** `oxlint --type-aware --deny-warnings` (`oxlint-tsgolint`), `stylelint`, and `tsc` across isolated project configs (`tsconfig.app.json`, `tsconfig.sw.json`, `src/worker/tsconfig.json`, `src/__tests__/tsconfig.json`, `tsconfig.node.json`) run via `cd web && bun run lint && bun run typecheck`.
    - **Android Lint & UI Strings:** Strict mode (`warningsAsErrors = true`, `abortOnError = true`) runs via `./gradlew lintDebug`. All user-facing Android text lives in `app/src/main/res/values/strings.xml` and `UiText`, guarded by `scripts/check-hardcoded-strings.py`.
 7. **Version Control (`jj`):**
    - Colocated Jujutsu + Git repository. Always mutate with `jj --no-pager` (e.g., `jj --no-pager commit -m "..."`, `jj --no-pager bookmark set main -r @-`, `jj --no-pager git push --bookmark main`). Keep `git` read-only (except tagging if needed).
@@ -40,34 +40,35 @@
 
 - `shared/src/` (KMP module: `jvm` + `wasmJs`, zero third-party deps)
   - `commonMain/kotlin/dev/mowery/cliploop/`
-    - `model/` — `OutputFormat`, `ConversionSettings`, `VideoInfo`, `ConversionProgress`.
+    - `model/` — `OutputFormat`, `ConversionSettings` (consolidated `WebmCodec`), `VideoInfo` / `VideoDescriptor` (shared `orientedWidth`/`orientedHeight`), `ConversionProgress`.
     - `conversion/io/` — `ByteSink`, `ByteArraySink`.
     - `conversion/gif/` — `MedianCutQuantizer`, `LzwEncoder`, `GifEncoder` (including `rgbaToArgb`).
     - `conversion/webp/` — `WebpAnimMuxer` (RFC 9649).
-    - `conversion/webm/` — `WebmMuxer` (pure-Kotlin EBML/Matroska WebM muxer).
-    - `conversion/util/` — `GeometryUtils`, `FrameSamplingPlanner`, `ConversionEtaEstimator`, `OutputSizeEstimator`.
+    - `conversion/webm/` — `WebmMuxer` (pure-Kotlin EBML/Matroska WebM muxer with sorted A/V interleaving, finalized `Segment`/`Duration`/`SeekHead`, and `OpusHead` pre-skip `CodecDelay`).
+    - `conversion/util/` — `GeometryUtils` (including `computeWebpFrameDurationMs`), `FrameSamplingPlanner`, `ConversionEtaEstimator`, `OutputSizeEstimator`.
   - `jvmMain/kotlin/dev/mowery/cliploop/conversion/io/` — `JvmByteSink.kt` (`OutputStream.asByteSink()`).
-  - `wasmJsMain/kotlin/dev/mowery/cliploop/wasm/` — `ClipLoopWasmApi.kt` (`@JsExport` facade compiled to `cliploop-shared.{mjs,wasm,d.ts}`).
-  - `commonTest/` — pure-Kotlin DAMP tests (`GifEncoderTest`, `MedianCutQuantizerTest`, `LzwEncoderTest`, `WebpAnimMuxerTest`, `WebmMuxerTest`, `GeometryUtilsTest`, `FrameSamplingPlannerTest`, `ConversionEtaEstimatorTest`, `OutputSizeEstimatorTest`, `ConversionSettingsTest`).
+  - `wasmJsMain/kotlin/dev/mowery/cliploop/wasm/` — `ClipLoopWasmApi.kt` (`@JsExport` facade compiled to `cliploop-shared.{mjs,wasm,d.mts}`) + `WasmBulkTransfer.kt` (chunked linear-memory TypedArray transfer).
+  - `commonTest/`, `jvmTest/`, `wasmJsTest/` — pure-Kotlin & WasmJS DAMP tests (`GifEncoderTest`, `GifEncoderJvmTest`, `MedianCutQuantizerTest`, `LzwEncoderTest`, `WebpAnimMuxerTest`, `WebmMuxerTest`, `ByteSinkTest`, `GeometryUtilsTest`, `FrameSamplingPlannerTest`, `ConversionEtaEstimatorTest`, `OutputSizeEstimatorTest`, `ConversionSettingsTest`, `ClipLoopWasmApiTest`).
 - `app/src/main/kotlin/dev/mowery/cliploop/`
   - `MainActivity.kt` — Edge-to-edge Activity, `PickVisualMedia`, `OpenDocument`, `ACTION_SEND`/`ACTION_VIEW`/`ACTION_EDIT` handling.
-  - `model/` — `VideoMetadata` (bridging to `VideoInfo`), `ConversionResult`, `OpenSourceLicense`.
-  - `conversion/util/` — `YuvConverter` (+ Android `OutputSizeEstimator` wrapper if present).
+  - `model/` — `VideoMetadata` (implements `VideoDescriptor` directly), `ConversionResult`, `OpenSourceLicense`.
+  - `conversion/util/` — `YuvConverter`.
   - `conversion/android/` — `VideoMetadataExtractor`, `VideoFrameExtractor`, `SurfaceFrameRenderer`, `WebmTranscoder`, `VideoConverter`, `ConversionSessionHost`, `ConversionForegroundService`, `StageErrorHandling`.
   - `storage/` & `intent/` — `MediaStoreSaver`, `ShareHelper`, `ShareIntentParser`.
   - `ui/` — `ClipLoopApp`, `HomeSection`, `EditorSection`, `ConvertingSection`, `ResultSection`, `ClipLoopDialogs`, `ClipLoopFormatting`, `OpenSourceLicensesScreen`, `MainViewModel`, `MainUiState`, `UiText`, `theme/`.
 - `web/` (Static Offline Web PWA; Vite + strict TypeScript + Bun)
+  - `src/sw.ts` — `injectManifest` Workbox Service Worker (`registerType: 'prompt'`, `NavigationRoute` denylist for `/licenses/*.txt`, offline `POST ./share-target` Cache Storage handoff).
   - `src/wasm/` — `@cliploop/shared` WasmGC loader & `ClipLoopCore` bridge (`wasmBridge.ts`).
-  - `src/media/` — Browser capability probes (`capabilities.ts`) and `<video>`/Canvas/WebCodecs frame & audio extraction (`videoExtractor.ts`).
-  - `src/worker/` — Dedicated ES-module Web Worker (`encoderWorker.ts`) and main-thread client (`encoderClient.ts`) running WasmGC encoding/muxing off the main thread.
-  - `src/ui/` — Formatting (`formatters.ts`), controller state machine, DOM rendering, and About/Licenses modals.
+  - `src/media/` — Browser capability probes (`capabilities.ts`), `shareTarget.ts` (`?shared=1` pickup), and `<video>`/Canvas/`OfflineAudioContext`/WebCodecs extraction (`videoExtractor.ts`).
+  - `src/worker/` — Dedicated ES-module Web Worker (`encoderWorker.ts`), `workerProtocol.ts`, and main-thread client (`encoderClient.ts`) with bounded 2-frame backpressure and immediate `terminate()` on cancel.
+  - `src/ui/` — Formatting (`formatters.ts`), controller state machine (`appController.ts`), and DOM rendering with native `<dialog>` modals (`renderApp.ts`).
   - `src/__tests__/` — Bun + Happy DOM + `@testing-library/dom` DAMP unit tests (`test-setup.ts`, `*.test.ts`).
-  - `e2e/` — Playwright Chromium E2E tests against built `vite preview` (synthetic videos + offline SW verification).
-- `docs/` — GitHub Pages landing page (`index.html`), Privacy Policy (`privacy-policy.html`), screenshots, and `fgs-demo.mp4` (`pages.yml` stages `docs/` + `web/dist/` -> `/app/`).
+  - `e2e/` — Playwright Chromium E2E tests against `vite preview --base /cliploop/app/` (synthetic videos, WebM audio, cancel dialog, offline `POST ./share-target` + `/licenses/*.txt`).
+- `docs/` — GitHub Pages landing page (`index.html`), Privacy Policy (`privacy-policy.html`), screenshots, and `fgs-demo.mp4` (`pages.yml` verifies and stages `docs/` + `web/dist/` -> `build/pages/app/`).
 - `config/detekt/detekt.yml` — Detekt + Compose rules configuration.
 - `fastlane/metadata/android/en-US/` & `distribution/whatsnew/` — Play Store listing text, graphics, and release notes.
 - `.vscode/` — `extensions.json`, `settings.json`, `tasks.json` (Kotlin/Gradle + Oxc/Bun/Stylelint/Playwright).
-- `scripts/` — `format.sh`, `verify.sh`, `verify-web.sh`, `install-hooks.sh`, `hooks/pre-commit`, `check-hardcoded-strings.py`, `sync-play-listing.py`, `generate-keystore.sh`.
+- `scripts/` — `format.sh`, `verify.sh`, `verify-web.sh`, `toolchain-env.sh`, `install-hooks.sh`, `hooks/pre-commit`, `check-spdx-headers.py`, `check-aab-compliance.py`, `check-hardcoded-strings.py`, `sync-play-listing.py`, `generate-keystore.sh`.
 - `.github/workflows/` — `ci.yml`, `release.yml`, `pages.yml`.
 
 ## Verification & Testing Notes
@@ -76,9 +77,9 @@
 - Format before committing and run full local verification:
   ```bash
   ./scripts/format.sh
-  ./scripts/verify.sh
-  ./scripts/verify-web.sh --e2e
+  ./scripts/verify.sh --e2e
   ```
+  (Or run Web + `:shared` Wasm verification alone via `./scripts/verify-web.sh --e2e`.)
 - Robolectric tests (`ClipLoopUiTest`, `ClipLoopAccessibilityTest`, `ShareIntentParserTest`, `MainViewModelTest`, `ConversionForegroundServiceTest`) must keep `@Config(sdk = [35])` (or `[34]`/`[35]`) until Robolectric supports SDK 36 shadow resources. `:shared:jvmTest` covers all pure-Kotlin encoders/muxers/planners, and `:shared:wasmJsBrowserTest` tests the compiled Wasm target in a browser.
 - `ConversionPipelineE2ETest` + `TestVideoGenerator` (`app/src/androidTest/`) exercise real hardware `MediaCodec` + EGL `SurfaceFrameRenderer` decoding (sparse GOP + 90° rotation) and `ConversionForegroundService` end-to-end on a device or emulator (`./gradlew connectedDebugAndroidTest`), and run automatically on API 35 in GitHub Actions `CI` (`instrumented-e2e`).
 - Web unit tests (`cd web && bun test`) run under Happy DOM; Playwright E2E (`cd web && bun run test:e2e`) runs against `vite preview` in `web-test-and-e2e`.

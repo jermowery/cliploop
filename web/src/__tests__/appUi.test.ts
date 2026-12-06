@@ -80,7 +80,7 @@ function createTestCore(): ClipLoopCore {
       const hasPlaybackPerformanceWarning =
         (settings.format === 'GIF' && (maxDim > 480 || settings.fps > 15)) ||
         (settings.format === 'WEBP' &&
-          (maxDim > 720 || settings.fps > 20 || settings.losslessWebp || settings.quality >= 90)) ||
+          (maxDim > 720 || settings.fps > 20 || settings.quality >= 90)) ||
         (settings.format === 'WEBM' &&
           (maxDim > 1080 || settings.fps > 30 || settings.quality >= 90));
 
@@ -96,6 +96,7 @@ function createTestCore(): ClipLoopCore {
 
     computeSampleTimestampsUs: () => new Float64Array([0, 100_000]),
     computeGifFrameDelaysMs: () => new Int32Array([50, 50]),
+    computeWebpFrameDurationMs: () => 67,
     estimateWebmBitrateBps: () => 1_000_000,
     beginGifSession: () => 1,
     addGifFrameRgba: () => undefined,
@@ -124,16 +125,16 @@ function createHarness(overrides: Partial<AppDependencies> = {}) {
     webmVp9Supported: true,
     opusAudioSupported: true,
     webmSupported: true,
-    webCodecsSupported: true,
   };
 
   const sampleVideoInfo: VideoInfo = {
     displayName: 'sample-clip.mp4',
-    durationMs: 3_000,
+    durationMs: 3_017,
     width: 1280,
     height: 720,
     fileSizeBytes: 245_760,
     hasAudio: true,
+    hasAudioConfirmed: true,
     mimeType: 'video/mp4',
   };
 
@@ -147,18 +148,23 @@ function createHarness(overrides: Partial<AppDependencies> = {}) {
       videoInfo: sampleVideoInfo,
       previewThumbnailUrl: 'data:image/jpeg;base64,AA==',
     }),
-    convertVideo: async ({ settings, estimate }) => ({
-      format: settings.format,
-      bytes: new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x3b]),
-      mimeType: settings.format === 'GIF' ? 'image/gif' : 'image/webp',
-      fileName: `sample-clip.${settings.format.toLowerCase()}`,
-      width: estimate.width,
-      height: estimate.height,
-      frameCount: estimate.frameCount,
-      durationMs: estimate.durationMs,
-      fileSizeBytes: 7,
-      audioOmittedNotice: null,
-    }),
+    convertVideo: async ({ settings, estimate }) => {
+      const blob = new Blob([new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x3b])], {
+        type: settings.format === 'GIF' ? 'image/gif' : 'image/webp',
+      });
+      return {
+        format: settings.format,
+        blob,
+        mimeType: blob.type,
+        fileName: `sample-clip.${settings.format.toLowerCase()}`,
+        width: estimate.width,
+        height: estimate.height,
+        frameCount: estimate.frameCount,
+        durationMs: estimate.durationMs,
+        fileSizeBytes: blob.size,
+        audioOmittedNotice: null,
+      };
+    },
     fetchText: async (url) => `License content from ${url}`,
     downloadResult: (result) => {
       downloadedResults.push(result);
@@ -179,7 +185,7 @@ afterEach(() => {
 });
 
 describe('ClipLoop Web UI', () => {
-  it('renders Home screen without any Play Store promo button and opens About & Licenses offline', async () => {
+  it('renders Home screen without any Play Store promo button and opens About & Workbox MIT/GPLv3 Licenses', async () => {
     const { root, unmount } = createHarness();
     const view = within(root);
 
@@ -187,22 +193,36 @@ describe('ClipLoop Web UI', () => {
     expect(view.queryByText(/Google Play/i)).not.toBeInTheDocument();
 
     fireEvent.click(view.getByTestId('about_button'));
-    expect(view.getByTestId('about_dialog')).toBeInTheDocument();
+    const aboutDialog = view.getByTestId('about_dialog');
+    expect(aboutDialog).toHaveAttribute('open');
     expect(view.getByText(/GPL-3\.0-or-later/)).toBeInTheDocument();
-    expect(view.getByText(/Workbox/i)).toBeInTheDocument();
+
+    // Pressing Escape (cancel event) or native close syncs state cleanly so dialog reopens.
+    fireEvent(aboutDialog, new Event('cancel', { cancelable: true }));
+    expect(aboutDialog).not.toHaveAttribute('open');
+
+    fireEvent.click(view.getByTestId('about_button'));
+    expect(aboutDialog).toHaveAttribute('open');
+    aboutDialog.removeAttribute('open');
+    fireEvent(aboutDialog, new Event('close'));
+    fireEvent.click(view.getByTestId('about_button'));
+    expect(aboutDialog).toHaveAttribute('open');
 
     fireEvent.click(view.getByTestId('open_licenses_button'));
     expect(view.getByTestId('licenses_view')).toBeInTheDocument();
+
     fireEvent.click(view.getByTestId('toggle_gpl_text'));
+    fireEvent.click(view.getByTestId('toggle_workbox_text'));
 
     await waitFor(() => {
       expect(view.getByTestId('gpl_license_full_text')).toHaveTextContent('gpl_v3.txt');
+      expect(view.getByTestId('workbox_license_full_text')).toHaveTextContent('WORKBOX-MIT.txt');
     });
 
     unmount();
   });
 
-  it('loads a video into Editor with 480p GIF defaults, updates estimates, and shows Playback Warning when exceeding thresholds', async () => {
+  it('loads Editor with 480p GIF defaults, hides fake Lossless WebP toggle, and renders WebM codec options', async () => {
     const { root, controller, unmount } = createHarness();
     const view = within(root);
 
@@ -211,23 +231,90 @@ describe('ClipLoop Web UI', () => {
 
     expect(view.getByTestId('resolution_readout')).toHaveTextContent('480×270');
     expect(view.getByTestId('fps_readout')).toHaveTextContent('12 fps');
-    expect(view.getByTestId('estimated_size_bar')).toBeInTheDocument();
+    expect(view.getByTestId('estimated_size_bar')).toBeVisible();
     expect(view.getByTestId('playback_performance_warning')).not.toBeVisible();
 
-    // Selecting 720p for GIF exceeds GIF 480px threshold and reveals the warning card.
+    // Trim end slider uses step="1" so non-50-multiple durations like 3017ms are reachable.
+    const endSlider = view.getByTestId<HTMLInputElement>('trim_end_slider');
+    expect(endSlider.step).toBe('1');
+    expect(endSlider.value).toBe('3017');
+
+    // Exceeding GIF 480px threshold reveals the Playback Performance Warning card.
     fireEvent.click(view.getByTestId('preset_720'));
     expect(view.getByTestId('resolution_readout')).toHaveTextContent('720×404');
     expect(view.getByTestId('playback_performance_warning')).toBeVisible();
 
-    // Trim buttons adjust start/end by 0.5s.
-    fireEvent.click(view.getByTestId('trim_start_inc'));
-    expect(view.getByTestId('trim_range_readout')).toHaveTextContent('0:00.5 – 0:03.0 (0:02.5)');
-
-    // Switching to WebP applies 720p / 15fps / 75% defaults while preserving trim range.
+    // Switching to WebP hides fake Lossless WebP toggle.
     fireEvent.click(view.getByTestId('format_WEBP'));
     expect(view.getByTestId('resolution_readout')).toHaveTextContent('720×404');
     expect(view.getByTestId('fps_readout')).toHaveTextContent('15 fps');
-    expect(view.getByTestId('trim_range_readout')).toHaveTextContent('0:00.5 – 0:03.0 (0:02.5)');
+    expect(view.queryByTestId('lossless_webp_switch')).not.toBeInTheDocument();
+
+    // Switching to WebM shows VP8/VP9 chips and Include audio switch.
+    fireEvent.click(view.getByTestId('format_WEBM'));
+    expect(view.getByTestId('codec_VP8')).toBeInTheDocument();
+    expect(view.getByTestId('codec_VP9')).toBeInTheDocument();
+    expect(view.getByTestId('include_audio_switch')).toBeChecked();
+
+    unmount();
+  });
+
+  it('keeps Cancel confirmation dialog buttons intact across live progress ticks', async () => {
+    const callbacks: {
+      onProgress?: (p: {
+        currentFrame: number;
+        totalFrames: number;
+        fraction: number;
+        statusText: string;
+        estimatedRemainingMs: number | null;
+      }) => void;
+    } = {};
+
+    const { root, controller, unmount } = createHarness({
+      convertVideo: ({ signal, onProgress }) => {
+        callbacks.onProgress = onProgress;
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            reject(new DOMException('Conversion cancelled', 'AbortError'));
+          });
+        });
+      },
+    });
+    const view = within(root);
+
+    await controller.selectVideoFile(
+      new File([new Uint8Array([1])], 'clip.mp4', { type: 'video/mp4' }),
+    );
+    fireEvent.click(view.getByTestId('convert_button'));
+    expect(view.getByRole('heading', { name: 'Converting to GIF' })).toBeInTheDocument();
+
+    fireEvent.click(view.getByTestId('cancel_button'));
+    const confirmBtnBefore = view.getByTestId('confirm_discard_button');
+    expect(view.getByTestId('discard_confirmation_dialog')).toHaveAttribute('open');
+
+    // Emit multiple progress ticks while dialog is open.
+    callbacks.onProgress?.({
+      currentFrame: 2,
+      totalFrames: 10,
+      fraction: 0.2,
+      statusText: 'Encoding GIF frame 2 of 10',
+      estimatedRemainingMs: 2_000,
+    });
+    callbacks.onProgress?.({
+      currentFrame: 3,
+      totalFrames: 10,
+      fraction: 0.3,
+      statusText: 'Encoding GIF frame 3 of 10',
+      estimatedRemainingMs: 1_500,
+    });
+
+    // Exact same button instance remains mounted so clicks never get dropped mid-conversion.
+    expect(view.getByTestId('confirm_discard_button')).toBe(confirmBtnBefore);
+
+    fireEvent.click(confirmBtnBefore);
+    await waitFor(() => {
+      expect(controller.getState().stage).toBe('EDITOR');
+    });
 
     unmount();
   });
@@ -246,13 +333,11 @@ describe('ClipLoop Web UI', () => {
 
     expect(view.getByTestId('result_image_preview')).toHaveAttribute('src', 'blob:mock-1');
 
-    // Trying to go back to Edit Settings before saving asks for discard confirmation.
     fireEvent.click(view.getByTestId('edit_settings_button'));
-    expect(view.getByTestId('discard_confirmation_dialog')).toBeInTheDocument();
+    expect(view.getByTestId('discard_confirmation_dialog')).toHaveAttribute('open');
     fireEvent.click(view.getByTestId('dismiss_discard_button'));
-    expect(view.queryByTestId('discard_confirmation_dialog')).not.toBeInTheDocument();
+    expect(view.getByTestId('discard_confirmation_dialog')).not.toHaveAttribute('open');
 
-    // Clicking Save downloads the file and marks it Saved so Edit Settings goes straight back.
     fireEvent.click(view.getByTestId('save_button'));
     expect(downloadedResults).toHaveLength(1);
     expect(view.getByTestId('save_button')).toHaveTextContent('Saved');

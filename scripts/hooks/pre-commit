@@ -10,83 +10,117 @@ if [[ ${#STAGED_FILES[@]} -eq 0 ]]; then
   exit 0
 fi
 
-ensure_java() {
-  if [[ -z "${JAVA_HOME:-}" && -d "$HOME/.local/jdks/temurin-21" ]]; then
-    export JAVA_HOME="$HOME/.local/jdks/temurin-21"
-    export PATH="$JAVA_HOME/bin:$PATH"
-  fi
-}
+# shellcheck source=scripts/toolchain-env.sh
+source "$ROOT_DIR/scripts/toolchain-env.sh"
 
-ensure_bun() {
-  if ! command -v bun >/dev/null 2>&1; then
-    for bin_dir in "$HOME/.bun/bin" "$HOME/.nvm/versions/node/v26.11.1/bin"; do
-      if [[ -d "$bin_dir" && ":$PATH:" != *":$bin_dir:"* ]]; then
-        export PATH="$bin_dir:$PATH"
-      fi
-    done
-  fi
-  if ! command -v bun >/dev/null 2>&1; then
-    echo "Error: bun is required for staged web/ checks but was not found on PATH." >&2
-    exit 1
-  fi
-}
+echo "==> [pre-commit] Checking SPDX headers on staged files..."
+python3 "$ROOT_DIR/scripts/check-spdx-headers.py" --staged
 
-SPDX_MISSING=()
-HAS_KOTLIN=false
+HAS_SPOTLESS=false
+HAS_ANDROID_UI=false
+HAS_SHARED=false
 HAS_WEB=false
+HAS_WEB_CONFIG=false
+STAGED_WEB_FMT=()
+STAGED_WEB_JS=()
+STAGED_WEB_CSS=()
 
 for path in "${STAGED_FILES[@]}"; do
   case "$path" in
-    *.kt|*.kts)
-      HAS_KOTLIN=true
+    *.kt|*.kts|*.xml|*.yml|*.yaml|*.toml|.vscode/*.json|.gitignore|.editorconfig)
+      HAS_SPOTLESS=true
       ;;
   esac
-  if [[ "$path" == web/* ]]; then
-    HAS_WEB=true
-  fi
 
   case "$path" in
-    *.d.ts)
-      ;;
-    *.kt|*.ts|*.sh|*.py|scripts/hooks/*)
-      if ! git show ":$path" | grep -qE "SPDX-License-Identifier: (GPL-3\.0-or-later|Apache-2\.0)"; then
-        SPDX_MISSING+=("$path")
-      fi
+    app/*.kt|app/*.xml|app/**/*.kt|app/**/*.xml)
+      HAS_ANDROID_UI=true
       ;;
   esac
+
+  if [[ "$path" == shared/* ]]; then
+    HAS_SHARED=true
+  fi
+
+  if [[ "$path" == web/* ]]; then
+    HAS_WEB=true
+    rel_web="${path#web/}"
+    case "$rel_web" in
+      package.json|*tsconfig*.json|.oxlintrc.json|.oxfmtrc.json|.stylelintrc.json)
+        HAS_WEB_CONFIG=true
+        ;;
+    esac
+    case "$rel_web" in
+      *.ts|*.tsx|*.js|*.mjs)
+        STAGED_WEB_FMT+=("$rel_web")
+        STAGED_WEB_JS+=("$rel_web")
+        ;;
+      *.css)
+        STAGED_WEB_FMT+=("$rel_web")
+        STAGED_WEB_CSS+=("$rel_web")
+        ;;
+      *.json|*.html)
+        STAGED_WEB_FMT+=("$rel_web")
+        ;;
+    esac
+  fi
 
   case "$path" in
     *.sh|scripts/hooks/*)
       git show ":$path" | bash -n
       ;;
+    *.py)
+      git show ":$path" | python3 -c "import sys; compile(sys.stdin.read(), sys.argv[1], 'exec')" "$path"
+      ;;
   esac
 done
 
-if [[ ${#SPDX_MISSING[@]} -gt 0 ]]; then
-  echo "Error: Missing SPDX-License-Identifier header in staged file(s):" >&2
-  printf '  %s\n' "${SPDX_MISSING[@]}" >&2
-  exit 1
+if [[ "$HAS_ANDROID_UI" == true ]]; then
+  echo "==> [pre-commit] Checking hardcoded Android UI strings..."
+  python3 "$ROOT_DIR/scripts/check-hardcoded-strings.py"
 fi
 
-if [[ "$HAS_KOTLIN" == true ]]; then
+if [[ "$HAS_SPOTLESS" == true ]]; then
   ensure_java
-  echo "==> [pre-commit] Running Spotless check for staged Kotlin/Gradle files..."
+  echo "==> [pre-commit] Running Spotless check for staged Kotlin/Gradle/config files..."
   ./gradlew spotlessCheck --no-daemon
 fi
 
 if [[ "$HAS_WEB" == true && -f "$ROOT_DIR/web/package.json" ]]; then
-  ensure_bun
-  if [[ ! -d "$ROOT_DIR/shared/build/dist/wasmJs/productionLibrary" ]]; then
+  if [[ ! -d "$ROOT_DIR/web/node_modules" ]]; then
+    echo "Error: web/node_modules is missing. Run: cd web && bun install --frozen-lockfile" >&2
+    exit 1
+  fi
+
+  ensure_bun_and_node
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "Error: bun is required for staged web/ checks but was not found on PATH." >&2
+    exit 1
+  fi
+
+  if [[ "$HAS_SHARED" == true || ! -d "$ROOT_DIR/shared/build/dist/wasmJs/productionLibrary" ]]; then
     ensure_java
-    echo "==> [pre-commit] Building :shared Kotlin/Wasm library for typecheck..."
+    echo "==> [pre-commit] Building :shared Kotlin/Wasm library for web typecheck..."
     ./gradlew :shared:wasmJsBrowserProductionLibraryDistribution --no-daemon
   fi
 
-  echo "==> [pre-commit] Running Oxfmt, Oxlint/Stylelint, and TypeScript checks for staged web/ files..."
+  echo "==> [pre-commit] Running Web format, lint, and typecheck..."
   (
     cd "$ROOT_DIR/web"
-    bun run format:check
-    bun run lint
+    if [[ "$HAS_WEB_CONFIG" == true ]]; then
+      bun run format:check
+      bun run lint
+    else
+      if [[ ${#STAGED_WEB_FMT[@]} -gt 0 ]]; then
+        bunx oxfmt --check "${STAGED_WEB_FMT[@]}"
+      fi
+      if [[ ${#STAGED_WEB_JS[@]} -gt 0 ]]; then
+        bunx oxlint --type-aware --deny-warnings "${STAGED_WEB_JS[@]}"
+      fi
+      if [[ ${#STAGED_WEB_CSS[@]} -gt 0 ]]; then
+        bunx stylelint "${STAGED_WEB_CSS[@]}"
+      fi
+    fi
     bun run typecheck
   )
 fi

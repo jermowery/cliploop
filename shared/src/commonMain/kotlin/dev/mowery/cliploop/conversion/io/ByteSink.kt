@@ -23,6 +23,9 @@ class ByteArraySink(initialCapacity: Int = 256) : ByteSink {
         private set
 
     override fun writeByte(value: Int) {
+        check(size < MAX_BUFFER_SIZE) {
+            "ByteArraySink exceeded max capacity ($MAX_BUFFER_SIZE bytes)"
+        }
         ensureCapacity(size + 1)
         buffer[size++] = value.toByte()
     }
@@ -32,11 +35,15 @@ class ByteArraySink(initialCapacity: Int = 256) : ByteSink {
         offset: Int,
         length: Int,
     ) {
-        require(offset >= 0 && length >= 0 && offset + length <= bytes.size) {
+        require(offset >= 0 && length >= 0 && offset <= bytes.size - length) {
             "Invalid slice offset=$offset length=$length for size=${bytes.size}"
         }
         if (length == 0) return
-        ensureCapacity(size + length)
+        val requiredLong = size.toLong() + length.toLong()
+        check(requiredLong <= MAX_BUFFER_SIZE.toLong()) {
+            "ByteArraySink exceeded max capacity ($MAX_BUFFER_SIZE bytes)"
+        }
+        ensureCapacity(requiredLong.toInt())
         bytes.copyInto(
             destination = buffer,
             destinationOffset = size,
@@ -48,17 +55,23 @@ class ByteArraySink(initialCapacity: Int = 256) : ByteSink {
 
     fun toByteArray(): ByteArray = buffer.copyOf(size)
 
+    internal fun backingBuffer(): ByteArray = buffer
+
     fun reset() {
         size = 0
     }
 
     private fun ensureCapacity(required: Int) {
         if (required <= buffer.size) return
-        var newCapacity = buffer.size * 2
-        while (newCapacity < required) {
-            newCapacity *= 2
+        var newCapacity = buffer.size.toLong()
+        while (newCapacity < required.toLong()) {
+            newCapacity = (newCapacity * 2L).coerceAtMost(MAX_BUFFER_SIZE.toLong())
         }
-        buffer = buffer.copyOf(newCapacity)
+        buffer = buffer.copyOf(newCapacity.toInt())
+    }
+
+    private companion object {
+        private const val MAX_BUFFER_SIZE = Int.MAX_VALUE - 8
     }
 }
 

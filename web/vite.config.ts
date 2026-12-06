@@ -22,10 +22,12 @@ export default defineConfig({
   },
   plugins: [
     VitePWA({
-      registerType: 'autoUpdate',
-      includeAssets: ['icons/icon-192.png', 'icons/icon-512.png', 'licenses/*.txt'],
-      workbox: {
-        globPatterns: ['**/*.{html,js,css,wasm,png,svg,webmanifest,txt}'],
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
+      registerType: 'prompt',
+      injectManifest: {
+        globPatterns: ['**/*.{html,js,css,wasm,svg,txt}'],
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
       },
       manifest: {
@@ -36,7 +38,6 @@ export default defineConfig({
         start_url: './',
         scope: './',
         display: 'standalone',
-        orientation: 'portrait-primary',
         background_color: '#f7f9fd',
         theme_color: '#00506e',
         prefer_related_applications: true,
@@ -58,11 +59,17 @@ export default defineConfig({
             src: 'icons/icon-512.png',
             sizes: '512x512',
             type: 'image/png',
-            purpose: 'any maskable',
+            purpose: 'any',
+          },
+          {
+            src: 'icons/icon-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
           },
         ],
         share_target: {
-          action: './',
+          action: './share-target',
           method: 'POST',
           enctype: 'multipart/form-data',
           params: {

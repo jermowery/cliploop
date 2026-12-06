@@ -44,6 +44,8 @@ tasks.named("detekt") {
         "detektWasmJsMainSourceSet",
         "detektCommonTestSourceSet",
         "detektJvmTestSourceSet",
+        "detektWasmJsTestSourceSet",
         "detektMainJvm",
+        "detektTestJvm",
     )
 }

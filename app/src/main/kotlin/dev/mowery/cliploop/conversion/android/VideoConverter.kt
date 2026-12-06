@@ -21,7 +21,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -202,7 +201,7 @@ class AndroidVideoConverter(context: Context) : VideoConverter {
         targetHeight: Int,
         onProgress: (ConversionProgress) -> Unit,
     ): List<WebpAnimFrame> {
-        val frameDurationMs = (1000.0 / settings.fps.toDouble()).roundToInt().coerceAtLeast(16)
+        val frameDurationMs = GeometryUtils.computeWebpFrameDurationMs(settings.fps)
         val compressFormat = resolveWebpCompressFormat(settings.losslessWebp)
         val compressQuality = if (settings.losslessWebp) 100 else settings.quality
         val frames = ArrayList<WebpAnimFrame>(timestampsUs.size)

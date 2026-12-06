@@ -78,22 +78,39 @@ jobs:
             echo "has_signing=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check SPDX license headers
+        run: python3 scripts/check-spdx-headers.py
+
       - name: Check for hardcoded UI strings
         run: python3 scripts/check-hardcoded-strings.py
 
       - name: Run formatting, static analysis, unit tests, and strict lint
-        run: ./gradlew spotlessCheck detekt testDebugUnitTest lintDebug -PversionName="${{ steps.version.outputs.version_name }}" -PversionCode="${{ steps.version.outputs.version_code }}"
+        run: ./gradlew spotlessCheck detekt :shared:jvmTest :app:testDebugUnitTest lintDebug -PversionName="${{ steps.version.outputs.version_name }}" -PversionCode="${{ steps.version.outputs.version_code }}"
 
-      - name: Build release APK and App Bundle
+      - name: Build release APK
         env:
           KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew assembleRelease bundleRelease \
+          ./gradlew assembleRelease \
             -PversionName="${{ steps.version.outputs.version_name }}" \
             -PversionCode="${{ steps.version.outputs.version_code }}"
+
+      - name: Build release App Bundle
+        env:
+          KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew bundleRelease \
+            -PversionName="${{ steps.version.outputs.version_name }}" \
+            -PversionCode="${{ steps.version.outputs.version_code }}"
+
+      - name: Verify Play Store compliance (16 KB ELF alignment and zero sensitive permissions)
+        run: python3 scripts/check-aab-compliance.py
 
       - name: Stage release artifacts and SHA-256 checksums
         id: stage

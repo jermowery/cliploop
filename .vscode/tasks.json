@@ -2,7 +2,7 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Format (Spotless / ktfmt)",
+      "label": "Format All (Spotless + Oxfmt)",
       "type": "shell",
       "command": "./scripts/format.sh",
       "options": {
@@ -64,7 +64,7 @@
     {
       "label": "Unit & UI Tests",
       "type": "shell",
-      "command": "./gradlew testDebugUnitTest",
+      "command": "./gradlew :shared:jvmTest :app:testDebugUnitTest",
       "options": {
         "cwd": "${workspaceFolder}"
       },

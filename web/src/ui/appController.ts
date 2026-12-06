@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { isFormatSupported } from '../media/capabilities';
+import { isFormatSupported, resolveSupportedWebmCodec } from '../media/capabilities';
 import type { InspectedVideo } from '../media/videoExtractor';
 import {
   FORMAT_META,
@@ -35,6 +35,7 @@ export interface AppDependencies {
   shareResult: (result: ConversionResult) => Promise<boolean>;
   createObjectUrl: (blob: Blob) => string;
   revokeObjectUrl: (url: string) => void;
+  applySwUpdate?: () => void;
   initialOffline?: boolean;
 }
 
@@ -63,6 +64,8 @@ function sanitizeSettings(settings: ConversionSettings, durationMs: number): Con
     loopCount: Math.max(0, Math.round(settings.loopCount)),
     startMs: clampedStart,
     endMs: clampedEnd,
+    // Web Canvas WebP only encodes lossy VP8, so keep losslessWebp false on Web.
+    losslessWebp: false,
   };
 }
 
@@ -76,7 +79,6 @@ function areSettingsEqual(a: ConversionSettings, b: ConversionSettings): boolean
     a.startMs === b.startMs &&
     a.endMs === b.endMs &&
     a.dither === b.dither &&
-    a.losslessWebp === b.losslessWebp &&
     a.webmCodec === b.webmCodec &&
     a.includeAudio === b.includeAudio
   );
@@ -113,8 +115,10 @@ export class AppController {
       pendingConfirmation: null,
       capabilities: deps.capabilities,
       isOffline: deps.initialOffline ?? false,
+      swUpdateAvailable: false,
       gplLicenseText: null,
       apacheLicenseText: null,
+      workboxLicenseText: null,
     };
   }
 
@@ -147,39 +151,52 @@ export class AppController {
     this.setState((prev) => ({ ...prev, isOffline }));
   }
 
-  setCapabilities(capabilities: BrowserCapabilities): void {
-    this.setState((prev) => ({ ...prev, capabilities }));
+  setSwUpdateAvailable(available: boolean): void {
+    if (this.state.swUpdateAvailable === available) return;
+    this.setState((prev) => ({ ...prev, swUpdateAvailable: available }));
+  }
+
+  applySwUpdate(): void {
+    if (this.state.stage === 'CONVERTING') return;
+    this.deps.applySwUpdate?.();
   }
 
   dismissError(): void {
+    if (this.state.errorMessage === null) return;
     this.setState((prev) => ({ ...prev, errorMessage: null }));
   }
 
   dismissSnackbar(): void {
+    if (this.state.snackbarMessage === null) return;
     this.setState((prev) => ({ ...prev, snackbarMessage: null }));
   }
 
   async selectVideoFile(file: File): Promise<void> {
+    const previousState = this.state;
+    const hadPreviousVideo = previousState.videoInfo !== null && previousState.settings !== null;
+
     this.activeAbortController?.abort();
     this.activeAbortController = null;
-    this.revokeResultUrl();
+    if (!hadPreviousVideo) {
+      this.revokeResultUrl();
+    }
     const seq = ++this.selectionSequence;
 
     this.setState((prev) => ({
       ...prev,
       stage: 'LOADING_VIDEO',
-      videoFile: file,
       errorMessage: null,
       snackbarMessage: null,
-      result: null,
-      resultObjectUrl: null,
-      isSaved: false,
       pendingConfirmation: null,
     }));
 
     try {
       const inspected = await this.deps.inspectVideo(file);
       if (seq !== this.selectionSequence) return;
+
+      if (hadPreviousVideo) {
+        this.revokeResultUrl();
+      }
 
       const defaults = sanitizeSettings(
         this.deps.core.defaultSettings(
@@ -212,17 +229,36 @@ export class AppController {
         error instanceof Error && error.message
           ? error.message
           : 'Unable to read the selected video.';
-      this.setState((prev) => ({
-        ...prev,
-        stage: 'HOME',
-        videoFile: null,
-        videoInfo: null,
-        previewThumbnailUrl: null,
-        settings: null,
-        estimate: null,
-        errorMessage: message,
-        pendingConfirmation: null,
-      }));
+
+      if (hadPreviousVideo) {
+        // Keep existing Editor/Result video intact if "Change Video" fails.
+        this.setState((prev) => ({
+          ...prev,
+          stage: previousState.result ? 'RESULT' : 'EDITOR',
+          videoFile: previousState.videoFile,
+          videoInfo: previousState.videoInfo,
+          previewThumbnailUrl: previousState.previewThumbnailUrl,
+          settings: previousState.settings,
+          estimate: previousState.estimate,
+          result: previousState.result,
+          resultObjectUrl: previousState.resultObjectUrl,
+          isSaved: previousState.isSaved,
+          errorMessage: message,
+          pendingConfirmation: null,
+        }));
+      } else {
+        this.setState((prev) => ({
+          ...prev,
+          stage: 'HOME',
+          videoFile: null,
+          videoInfo: null,
+          previewThumbnailUrl: null,
+          settings: null,
+          estimate: null,
+          errorMessage: message,
+          pendingConfirmation: null,
+        }));
+      }
     }
   }
 
@@ -242,15 +278,17 @@ export class AppController {
       videoInfo.durationMs,
       videoInfo.hasAudio,
     );
+    const resolvedCodec = resolveSupportedWebmCodec(freshDefaults.webmCodec, capabilities);
     const merged = sanitizeSettings(
       settings
         ? {
             ...freshDefaults,
+            webmCodec: resolvedCodec,
             startMs: settings.startMs,
             endMs: settings.endMs,
             loopCount: settings.loopCount,
           }
-        : freshDefaults,
+        : { ...freshDefaults, webmCodec: resolvedCodec },
       videoInfo.durationMs,
     );
     const estimate = this.deps.core.estimateOutput(videoInfo, merged);
@@ -334,9 +372,7 @@ export class AppController {
 
       if (this.activeAbortController !== abortController) return;
       this.activeAbortController = null;
-      const bytesCopy = new Uint8Array(result.bytes);
-      const blob = new Blob([bytesCopy], { type: result.mimeType });
-      const resultObjectUrl = this.deps.createObjectUrl(blob);
+      const resultObjectUrl = this.deps.createObjectUrl(result.blob);
 
       this.setState((prev) => ({
         ...prev,
@@ -348,14 +384,15 @@ export class AppController {
         pendingConfirmation: null,
       }));
     } catch (error) {
-      if (this.activeAbortController !== abortController && !isAbortError(error)) {
+      if (this.activeAbortController !== abortController) {
         return;
       }
       this.activeAbortController = null;
+      const fallbackStage = this.state.videoInfo ? 'EDITOR' : 'HOME';
       if (isAbortError(error)) {
         this.setState((prev) => ({
           ...prev,
-          stage: 'EDITOR',
+          stage: fallbackStage,
           progress: null,
           pendingConfirmation: null,
           snackbarMessage: 'Conversion cancelled.',
@@ -365,7 +402,7 @@ export class AppController {
           error instanceof Error && error.message ? error.message : 'Conversion failed.';
         this.setState((prev) => ({
           ...prev,
-          stage: 'EDITOR',
+          stage: fallbackStage,
           progress: null,
           pendingConfirmation: null,
           errorMessage: message,
@@ -476,6 +513,7 @@ export class AppController {
   }
 
   dismissConfirmation(): void {
+    if (this.state.pendingConfirmation === null) return;
     this.setState((prev) => ({ ...prev, pendingConfirmation: null }));
   }
 
@@ -485,6 +523,7 @@ export class AppController {
   }
 
   closeAboutModal(): void {
+    if (!this.state.showAboutModal) return;
     this.setState((prev) => ({ ...prev, showAboutModal: false }));
   }
 
@@ -494,6 +533,7 @@ export class AppController {
   }
 
   closeLicensesView(): void {
+    if (!this.state.showLicensesView) return;
     this.setState((prev) => ({ ...prev, showLicensesView: false }));
   }
 
@@ -543,18 +583,25 @@ export class AppController {
   }
 
   private async ensureLicensesLoaded(): Promise<void> {
-    if (this.state.gplLicenseText !== null && this.state.apacheLicenseText !== null) {
+    if (
+      this.state.gplLicenseText !== null &&
+      this.state.apacheLicenseText !== null &&
+      this.state.workboxLicenseText !== null
+    ) {
       return;
     }
-    const [gpl, apache] = await Promise.all([
+    const [gpl, apache, workbox] = await Promise.all([
       this.state.gplLicenseText ?? this.deps.fetchText('./licenses/gpl_v3.txt').catch(() => ''),
       this.state.apacheLicenseText ??
         this.deps.fetchText('./licenses/apache_2_0.txt').catch(() => ''),
+      this.state.workboxLicenseText ??
+        this.deps.fetchText('./licenses/WORKBOX-MIT.txt').catch(() => ''),
     ]);
     this.setState((prev) => ({
       ...prev,
       gplLicenseText: gpl,
       apacheLicenseText: apache,
+      workboxLicenseText: workbox,
     }));
   }
 }

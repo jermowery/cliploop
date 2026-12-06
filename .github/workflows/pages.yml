@@ -7,6 +7,9 @@ on:
       - 'docs/**'
       - 'shared/**'
       - 'web/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -41,13 +44,27 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Build shared Kotlin/Wasm library
-        run: ./gradlew :shared:wasmJsBrowserProductionLibraryDistribution --no-daemon
+      - name: Install web dependencies
+        working-directory: web
+        run: bun install --frozen-lockfile
 
-      - name: Install web dependencies and build Web PWA
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: bunx playwright install --with-deps chromium
+
+      - name: Verify and build shared Kotlin/Wasm library
+        run: |
+          CHROME_BIN="$(cd web && bun -e "import { chromium } from '@playwright/test'; console.log(chromium.executablePath())")"
+          export CHROME_BIN
+          ./gradlew :shared:jvmTest :shared:wasmJsBrowserTest :shared:wasmJsBrowserProductionLibraryDistribution --no-daemon
+
+      - name: Verify and build Web PWA
         working-directory: web
         run: |
-          bun install --frozen-lockfile
+          bun run format:check
+          bun run lint
+          bun run typecheck
+          bun test
           bun run build
 
       - name: Stage GitHub Pages site and Web PWA bundle

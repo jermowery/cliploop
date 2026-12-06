@@ -12,6 +12,7 @@ import {
 import { buildOutputFileName } from '../ui/formatters';
 import type { ClipLoopCore } from '../wasm/wasmBridge';
 import type { EncoderWorkerClient } from '../worker/encoderClient';
+import { selectVp9CodecString } from './capabilities';
 
 export interface InspectedVideo {
   videoInfo: VideoInfo;
@@ -30,20 +31,45 @@ export interface ConvertVideoParams {
   onProgress: (progress: ConversionProgress) => void;
 }
 
-interface VideoElementWithAudioHints extends HTMLVideoElement {
+export interface SeekableVideo {
+  duration: number;
+  readyState: number;
+  currentTime: number;
+  addEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ): void;
+  removeEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | EventListenerOptions,
+  ): void;
+}
+
+export interface VideoAudioHints {
   mozHasAudio?: boolean;
   webkitAudioDecodedByteCount?: number;
   audioTracks?: { length: number };
 }
 
-function throwIfAborted(signal: AbortSignal): void {
-  if (signal.aborted) {
+export type VideoElementWithAudioHints = HTMLVideoElement & VideoAudioHints;
+
+export type MuxableChunk =
+  | { kind: 'video'; index: number; buffer: ArrayBuffer; timestampUs: number; isKeyFrame: boolean }
+  | { kind: 'audio'; buffer: ArrayBuffer; timestampUs: number };
+
+const AUDIO_OMITTED_UNSUPPORTED =
+  'Audio omitted (device lacks compatible WebM audio encoding for this track).';
+
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
     throw new DOMException('Conversion cancelled', 'AbortError');
   }
 }
 
 function waitForVideoEvent(
-  video: HTMLVideoElement,
+  video: SeekableVideo,
   eventName: string,
   signal?: AbortSignal,
   timeoutMs = 10_000,
@@ -85,58 +111,83 @@ function waitForVideoEvent(
   });
 }
 
-async function seekVideo(
+export async function ensureVideoReadyForSeek(
   video: HTMLVideoElement,
+  signal?: AbortSignal,
+): Promise<void> {
+  video.load();
+  if (video.readyState < 1) {
+    await waitForVideoEvent(video, 'loadedmetadata', signal);
+  }
+  if (!Number.isFinite(video.duration)) {
+    await seekVideo(video, 1e7, signal);
+  }
+  if (video.readyState < 2) {
+    // Detached <video preload="auto"> on iOS Safari can stay at readyState === 1 until seeked.
+    const kickTimer = window.setTimeout(() => {
+      if (video.readyState < 2) {
+        video.currentTime = 0.001;
+      }
+    }, 300);
+    try {
+      await waitForVideoEvent(video, 'loadeddata', signal);
+    } finally {
+      window.clearTimeout(kickTimer);
+    }
+  }
+}
+
+export async function seekVideo(
+  video: SeekableVideo,
   targetSec: number,
   signal?: AbortSignal,
 ): Promise<void> {
-  const clamped = Math.max(
-    0,
-    Number.isFinite(video.duration) ? Math.min(targetSec, video.duration) : targetSec,
-  );
-  if (Math.abs(video.currentTime - clamped) < 0.0005 && video.readyState >= 2) {
+  throwIfAborted(signal);
+  const maxSeekSec =
+    Number.isFinite(video.duration) && video.duration > 0.001 ? video.duration - 0.001 : targetSec;
+  const clamped = Number.isFinite(video.duration)
+    ? Math.max(0, Math.min(targetSec, maxSeekSec))
+    : Math.max(0, targetSec);
+
+  if (Math.abs(video.currentTime - clamped) < 0.001 && video.readyState >= 2) {
     return;
   }
+
   const seekedPromise = waitForVideoEvent(video, 'seeked', signal, 10_000);
   video.currentTime = clamped;
   await seekedPromise;
+  if (video.readyState < 2) {
+    await waitForVideoEvent(video, 'canplay', signal, 2_000).catch(() => undefined);
+  }
 }
 
-async function probeHasAudio(video: VideoElementWithAudioHints, file: File): Promise<boolean> {
+export function probeHasAudio(video: VideoAudioHints): {
+  hasAudio: boolean;
+  uncertain: boolean;
+} {
   if (typeof video.mozHasAudio === 'boolean') {
-    return video.mozHasAudio;
+    return { hasAudio: video.mozHasAudio, uncertain: false };
   }
   if (video.audioTracks && typeof video.audioTracks.length === 'number') {
-    return video.audioTracks.length > 0;
+    return { hasAudio: video.audioTracks.length > 0, uncertain: false };
   }
   if (
     typeof video.webkitAudioDecodedByteCount === 'number' &&
     video.webkitAudioDecodedByteCount > 0
   ) {
-    return true;
+    return { hasAudio: true, uncertain: false };
   }
-  if (typeof AudioContext === 'undefined' || file.size > 48 * 1024 * 1024) {
-    return false;
-  }
-  const ctx = new AudioContext();
-  try {
-    const buffer = await file.arrayBuffer();
-    const audioBuffer = await ctx.decodeAudioData(buffer);
-    return audioBuffer.numberOfChannels > 0 && audioBuffer.length > 0;
-  } catch {
-    return false;
-  } finally {
-    await ctx.close().catch(() => undefined);
-  }
+  // Browsers like Chromium without experimental audioTracks cannot confirm audio before playback.
+  return { hasAudio: true, uncertain: true };
 }
 
 function captureThumbnail(video: HTMLVideoElement): string | null {
+  const canvas = document.createElement('canvas');
   try {
     const maxW = 640;
     const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1;
     const width = Math.max(1, Math.round(video.videoWidth * scale));
     const height = Math.max(1, Math.round(video.videoHeight * scale));
-    const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
@@ -145,6 +196,9 @@ function captureThumbnail(video: HTMLVideoElement): string | null {
     return canvas.toDataURL('image/jpeg', 0.85);
   } catch {
     return null;
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
 }
 
@@ -157,12 +211,7 @@ export async function inspectVideoFile(file: File): Promise<InspectedVideo> {
   video.src = objectUrl;
 
   try {
-    await waitForVideoEvent(video, 'loadedmetadata');
-
-    // Chromium MediaRecorder WebM files can report Infinity duration until seeked once.
-    if (!Number.isFinite(video.duration)) {
-      await seekVideo(video, 1e7);
-    }
+    await ensureVideoReadyForSeek(video);
 
     if (video.videoWidth <= 0 || video.videoHeight <= 0) {
       throw new Error('Could not read video dimensions from the selected file.');
@@ -173,12 +222,9 @@ export async function inspectVideoFile(file: File): Promise<InspectedVideo> {
       Math.round((Number.isFinite(video.duration) ? video.duration : 1) * 1_000),
     );
     await seekVideo(video, Math.min(0.05, durationMs / 2_000));
-    if (video.readyState < 2) {
-      await waitForVideoEvent(video, 'loadeddata');
-    }
 
     const previewThumbnailUrl = captureThumbnail(video);
-    const hasAudio = await probeHasAudio(video, file);
+    const audioProbe = probeHasAudio(video);
 
     return {
       videoInfo: {
@@ -187,7 +233,8 @@ export async function inspectVideoFile(file: File): Promise<InspectedVideo> {
         width: video.videoWidth,
         height: video.videoHeight,
         fileSizeBytes: file.size || null,
-        hasAudio,
+        hasAudio: audioProbe.hasAudio,
+        hasAudioConfirmed: audioProbe.hasAudio && !audioProbe.uncertain,
         mimeType: file.type || 'video/mp4',
       },
       previewThumbnailUrl,
@@ -209,7 +256,7 @@ async function canvasToWebpBytes(canvas: HTMLCanvasElement, quality: number): Pr
   return blob.arrayBuffer();
 }
 
-interface EncodedAudioResult {
+export interface EncodedAudioResult {
   sampleRate: number;
   channels: number;
   codecPrivate: ArrayBuffer | null;
@@ -217,56 +264,96 @@ interface EncodedAudioResult {
   omittedNotice: string | null;
 }
 
-async function prepareWebmAudio(
+async function resampleTo48kHz(decoded: AudioBuffer): Promise<AudioBuffer> {
+  const targetRate = 48_000;
+  if (decoded.sampleRate === targetRate) {
+    return decoded;
+  }
+  const channels = Math.min(2, Math.max(1, decoded.numberOfChannels));
+  const targetFrames = Math.max(1, Math.ceil(decoded.duration * targetRate));
+  const offline = new OfflineAudioContext(channels, targetFrames, targetRate);
+  const source = offline.createBufferSource();
+  source.buffer = decoded;
+  source.connect(offline.destination);
+  source.start(0);
+  return offline.startRendering();
+}
+
+export async function prepareWebmAudio(
   file: File,
   startMs: number,
   endMs: number,
   capabilities: BrowserCapabilities,
+  signal: AbortSignal,
+  audioConfirmed = false,
 ): Promise<EncodedAudioResult> {
-  if (!capabilities.opusAudioSupported || typeof AudioContext === 'undefined') {
+  throwIfAborted(signal);
+  if (!capabilities.opusAudioSupported || typeof OfflineAudioContext === 'undefined') {
     return {
       sampleRate: 48_000,
       channels: 2,
       codecPrivate: null,
       chunks: [],
-      omittedNotice: 'Audio omitted (device lacks compatible WebM audio encoding for this track).',
+      omittedNotice: AUDIO_OMITTED_UNSUPPORTED,
     };
   }
 
-  const audioCtx = new AudioContext({ sampleRate: 48_000 });
+  let decoded: AudioBuffer;
   try {
     const rawBuffer = await file.arrayBuffer();
-    const decoded = await audioCtx.decodeAudioData(rawBuffer);
-    const sampleRate = decoded.sampleRate;
-    const channels = Math.min(2, Math.max(1, decoded.numberOfChannels));
-    const startSample = Math.max(0, Math.floor((startMs / 1_000) * sampleRate));
-    const endSample = Math.min(decoded.length, Math.ceil((endMs / 1_000) * sampleRate));
-    const totalSamples = endSample - startSample;
-
-    if (totalSamples <= 0) {
-      return {
-        sampleRate,
-        channels,
-        codecPrivate: null,
-        chunks: [],
-        omittedNotice: null,
-      };
+    throwIfAborted(signal);
+    const decodeCtx = new OfflineAudioContext(1, 1, 48_000);
+    decoded = await decodeCtx.decodeAudioData(rawBuffer);
+    throwIfAborted(signal);
+    decoded = await resampleTo48kHz(decoded);
+    throwIfAborted(signal);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
     }
+    const likelyNoTrack =
+      !audioConfirmed && error instanceof DOMException && error.name === 'EncodingError';
+    return {
+      sampleRate: 48_000,
+      channels: 2,
+      codecPrivate: null,
+      chunks: [],
+      omittedNotice: likelyNoTrack ? null : AUDIO_OMITTED_UNSUPPORTED,
+    };
+  }
 
+  const sampleRate = decoded.sampleRate;
+  const channels = Math.min(2, Math.max(1, decoded.numberOfChannels));
+  const startSample = Math.max(0, Math.floor((startMs / 1_000) * sampleRate));
+  const endSample = Math.min(decoded.length, Math.ceil((endMs / 1_000) * sampleRate));
+  const totalSamples = endSample - startSample;
+
+  if (totalSamples <= 0) {
+    return {
+      sampleRate,
+      channels,
+      codecPrivate: null,
+      chunks: [],
+      omittedNotice: null,
+    };
+  }
+
+  let encoder: AudioEncoder | null = null;
+  try {
     const support = await AudioEncoder.isConfigSupported({
       codec: 'opus',
       sampleRate,
       numberOfChannels: channels,
       bitrate: 96_000,
     });
+    throwIfAborted(signal);
     if (!support.supported) {
       return {
         sampleRate,
         channels,
         codecPrivate: null,
         chunks: [],
-        omittedNotice:
-          'Audio omitted (device lacks compatible WebM audio encoding for this track).',
+        omittedNotice: AUDIO_OMITTED_UNSUPPORTED,
       };
     }
 
@@ -274,7 +361,7 @@ async function prepareWebmAudio(
     const chunks: Array<{ buffer: ArrayBuffer; timestampUs: number }> = [];
     let encodeError: Error | null = null;
 
-    const encoder = new AudioEncoder({
+    encoder = new AudioEncoder({
       output(chunk, metadata) {
         if (!codecPrivate && metadata?.decoderConfig?.description) {
           const desc = metadata.decoderConfig.description;
@@ -303,6 +390,8 @@ async function prepareWebmAudio(
 
     const chunkFrames = Math.min(sampleRate, 4_096);
     for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
+      throwIfAborted(signal);
+      if (encodeError) throw encodeError;
       const frameCount = Math.min(chunkFrames, totalSamples - offset);
       const planar = new Float32Array(frameCount * channels);
       for (let ch = 0; ch < channels; ch++) {
@@ -320,16 +409,16 @@ async function prepareWebmAudio(
         timestamp: Math.round((offset / sampleRate) * 1_000_000),
         data: planar,
       });
-      encoder.encode(audioData);
-      audioData.close();
+      try {
+        encoder.encode(audioData);
+      } finally {
+        audioData.close();
+      }
     }
 
+    throwIfAborted(signal);
     await encoder.flush();
-    encoder.close();
-
-    if (encodeError) {
-      throw encodeError;
-    }
+    if (encodeError) throw encodeError;
 
     return {
       sampleRate,
@@ -338,17 +427,106 @@ async function prepareWebmAudio(
       chunks,
       omittedNotice: null,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
     return {
       sampleRate: 48_000,
       channels: 2,
       codecPrivate: null,
       chunks: [],
-      omittedNotice: 'Audio omitted (device lacks compatible WebM audio encoding for this track).',
+      omittedNotice: AUDIO_OMITTED_UNSUPPORTED,
     };
   } finally {
-    await audioCtx.close().catch(() => undefined);
+    if (encoder && encoder.state !== 'closed') {
+      try {
+        encoder.close();
+      } catch {
+        // Ignore close errors on aborted encoders.
+      }
+    }
   }
+}
+
+export function interleaveWebmChunks(
+  videoChunks: ReadonlyArray<Extract<MuxableChunk, { kind: 'video' }>>,
+  audioChunks: ReadonlyArray<{ buffer: ArrayBuffer; timestampUs: number }>,
+): MuxableChunk[] {
+  const merged: MuxableChunk[] = [
+    ...videoChunks,
+    ...audioChunks.map(
+      (chunk): MuxableChunk => ({
+        kind: 'audio',
+        buffer: chunk.buffer,
+        timestampUs: chunk.timestampUs,
+      }),
+    ),
+  ];
+  merged.sort((a, b) => {
+    if (a.timestampUs !== b.timestampUs) {
+      return a.timestampUs - b.timestampUs;
+    }
+    if (a.kind === b.kind) return 0;
+    return a.kind === 'video' ? -1 : 1;
+  });
+  return merged;
+}
+
+async function resolveVp9CodecForConfig(
+  width: number,
+  height: number,
+  fps: number,
+  bitrate: number,
+): Promise<string> {
+  const preferred = selectVp9CodecString(width, height, fps);
+  const candidates = [preferred, 'vp09.00.41.08', 'vp09.00.50.08'];
+  for (const codec of candidates) {
+    try {
+      const support = await VideoEncoder.isConfigSupported({
+        codec,
+        width,
+        height,
+        bitrate,
+        framerate: fps,
+      });
+      if (support.supported) {
+        return codec;
+      }
+    } catch {
+      // Try next fallback level.
+    }
+  }
+  return preferred;
+}
+
+async function waitForVideoEncoderDrain(encoder: VideoEncoder, signal: AbortSignal): Promise<void> {
+  while (encoder.encodeQueueSize >= 4) {
+    throwIfAborted(signal);
+    await new Promise<void>((resolve) => {
+      const onDequeue = () => {
+        encoder.removeEventListener('dequeue', onDequeue);
+        resolve();
+      };
+      encoder.addEventListener('dequeue', onDequeue, { once: true });
+      window.setTimeout(() => {
+        encoder.removeEventListener('dequeue', onDequeue);
+        resolve();
+      }, 20);
+    });
+  }
+}
+
+function getTransferableRgbaBuffer(imageData: ImageData): ArrayBuffer {
+  const data = imageData.data;
+  if (
+    data.byteOffset === 0 &&
+    data.byteLength === data.buffer.byteLength &&
+    data.buffer instanceof ArrayBuffer
+  ) {
+    return data.buffer;
+  }
+  return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer;
 }
 
 export async function convertVideoInBrowser(params: ConvertVideoParams): Promise<ConversionResult> {
@@ -375,7 +553,10 @@ export async function convertVideoInBrowser(params: ConvertVideoParams): Promise
   );
   const totalFrames = timestampsUs.length;
   const clipDurationMs = Math.max(100, settings.endMs - settings.startMs);
-  const frameDelaysMs = core.computeGifFrameDelaysMs(clipDurationMs, totalFrames);
+  const gifFrameDelaysMs =
+    settings.format === 'GIF' ? core.computeGifFrameDelaysMs(clipDurationMs, totalFrames) : null;
+  const webpFrameDurationMs =
+    settings.format === 'WEBP' ? core.computeWebpFrameDurationMs(settings.fps) : 0;
 
   let audioResult: EncodedAudioResult | null = null;
   if (settings.format === 'WEBM' && settings.includeAudio && videoInfo.hasAudio) {
@@ -386,7 +567,14 @@ export async function convertVideoInBrowser(params: ConvertVideoParams): Promise
       statusText: 'Preparing audio track…',
       estimatedRemainingMs: null,
     });
-    audioResult = await prepareWebmAudio(file, settings.startMs, settings.endMs, capabilities);
+    audioResult = await prepareWebmAudio(
+      file,
+      settings.startMs,
+      settings.endMs,
+      capabilities,
+      signal,
+      videoInfo.hasAudioConfirmed,
+    );
     throwIfAborted(signal);
   }
 
@@ -404,7 +592,17 @@ export async function convertVideoInBrowser(params: ConvertVideoParams): Promise
       audioChannels: audioResult?.channels,
       opusCodecPrivate: audioResult?.codecPrivate ?? null,
     },
-    onProgress,
+    (progress) => {
+      if (settings.format === 'WEBM') {
+        onProgress({
+          ...progress,
+          fraction: 0.85 + 0.15 * progress.fraction,
+          statusText: 'Muxing WebM…',
+        });
+      } else {
+        onProgress(progress);
+      }
+    },
   );
 
   const onAbort = () => {
@@ -423,35 +621,43 @@ export async function convertVideoInBrowser(params: ConvertVideoParams): Promise
   canvas.width = estimate.width;
   canvas.height = estimate.height;
   const ctx = canvas.getContext('2d', { willReadFrequently: settings.format === 'GIF' });
-  if (!ctx) {
-    job.cancel();
-    URL.revokeObjectURL(objectUrl);
-    throw new Error('Canvas 2D context is unavailable.');
-  }
 
   let videoEncoder: VideoEncoder | null = null;
 
   try {
-    await waitForVideoEvent(video, 'loadedmetadata', signal);
-    if (!Number.isFinite(video.duration)) {
-      await seekVideo(video, 1e7, signal);
+    if (!ctx) {
+      throw new Error('Canvas 2D context is unavailable.');
     }
 
+    await ensureVideoReadyForSeek(video, signal);
+
     if (settings.format === 'WEBM') {
-      const codecString = settings.webmCodec === 'VP9' ? 'vp09.00.10.08' : 'vp8';
       const bitrate = core.estimateWebmBitrateBps(
         estimate.width,
         estimate.height,
         settings.fps,
         settings.quality,
       );
+      const codecString =
+        settings.webmCodec === 'VP9'
+          ? await resolveVp9CodecForConfig(estimate.width, estimate.height, settings.fps, bitrate)
+          : 'vp8';
+
       let emittedIndex = 0;
       let encoderError: Error | null = null;
+      const encodedVideoChunks: Array<Extract<MuxableChunk, { kind: 'video' }>> = [];
+
       videoEncoder = new VideoEncoder({
         output(chunk) {
           const out = new Uint8Array(chunk.byteLength);
           chunk.copyTo(out);
-          job.sendWebmVideoChunk(emittedIndex++, out.buffer, chunk.timestamp, chunk.type === 'key');
+          encodedVideoChunks.push({
+            kind: 'video',
+            index: emittedIndex++,
+            buffer: out.buffer,
+            timestampUs: chunk.timestamp,
+            isKeyFrame: chunk.type === 'key',
+          });
         },
         error(err) {
           encoderError = err instanceof Error ? err : new Error(String(err));
@@ -467,28 +673,67 @@ export async function convertVideoInBrowser(params: ConvertVideoParams): Promise
 
       const startUs = timestampsUs[0] ?? 0;
       const frameDurationUs = Math.round(1_000_000 / Math.max(1, settings.fps));
+      const etaStartMs = performance.now();
+      const closeEncoderOnAbort = () => {
+        if (videoEncoder && videoEncoder.state !== 'closed') {
+          try {
+            videoEncoder.close();
+          } catch {
+            // Ignore close errors during abort.
+          }
+        }
+      };
+      signal.addEventListener('abort', closeEncoderOnAbort, { once: true });
 
-      for (let i = 0; i < totalFrames; i++) {
+      try {
+        for (let i = 0; i < totalFrames; i++) {
+          throwIfAborted(signal);
+          if (encoderError) throw encoderError;
+          await waitForVideoEncoderDrain(videoEncoder, signal);
+          const tsUs = timestampsUs[i] ?? 0;
+          await seekVideo(video, tsUs / 1_000_000, signal);
+          ctx.drawImage(video, 0, 0, estimate.width, estimate.height);
+
+          const relativeUs = Math.max(0, Math.round(tsUs - startUs));
+          const videoFrame = new VideoFrame(canvas, {
+            timestamp: relativeUs,
+            duration: frameDurationUs,
+          });
+          try {
+            videoEncoder.encode(videoFrame, { keyFrame: i % Math.max(1, settings.fps) === 0 });
+          } finally {
+            videoFrame.close();
+          }
+
+          const encodedFrames = i + 1;
+          const elapsedMs = performance.now() - etaStartMs;
+          const remainingMs =
+            encodedFrames >= 2 && elapsedMs > 0
+              ? Math.round((elapsedMs / encodedFrames) * (totalFrames - encodedFrames))
+              : null;
+          onProgress({
+            currentFrame: encodedFrames,
+            totalFrames,
+            fraction: totalFrames > 0 ? (encodedFrames / totalFrames) * 0.85 : 0.85,
+            statusText: `Encoding WebM frame ${encodedFrames} of ${totalFrames}`,
+            estimatedRemainingMs: remainingMs,
+          });
+        }
+
+        throwIfAborted(signal);
+        await videoEncoder.flush();
         throwIfAborted(signal);
         if (encoderError) throw encoderError;
-        const tsUs = timestampsUs[i] ?? 0;
-        await seekVideo(video, tsUs / 1_000_000, signal);
-        ctx.drawImage(video, 0, 0, estimate.width, estimate.height);
-
-        const relativeUs = Math.max(0, Math.round(tsUs - startUs));
-        const videoFrame = new VideoFrame(canvas, {
-          timestamp: relativeUs,
-          duration: frameDurationUs,
-        });
-        videoEncoder.encode(videoFrame, { keyFrame: i % Math.max(1, settings.fps) === 0 });
-        videoFrame.close();
+      } finally {
+        signal.removeEventListener('abort', closeEncoderOnAbort);
       }
 
-      await videoEncoder.flush();
-      if (encoderError) throw encoderError;
-
-      if (audioResult && hasWebmAudio) {
-        for (const chunk of audioResult.chunks) {
+      const interleaved = interleaveWebmChunks(encodedVideoChunks, audioResult?.chunks ?? []);
+      for (const chunk of interleaved) {
+        throwIfAborted(signal);
+        if (chunk.kind === 'video') {
+          job.sendWebmVideoChunk(chunk.index, chunk.buffer, chunk.timestampUs, chunk.isKeyFrame);
+        } else {
           job.sendWebmAudioChunk(chunk.buffer, chunk.timestampUs);
         }
       }
@@ -499,15 +744,14 @@ export async function convertVideoInBrowser(params: ConvertVideoParams): Promise
         await seekVideo(video, tsUs / 1_000_000, signal);
         ctx.drawImage(video, 0, 0, estimate.width, estimate.height);
 
-        const delayMs = frameDelaysMs[i] ?? 40;
         if (settings.format === 'GIF') {
+          const delayMs = gifFrameDelaysMs?.[i] ?? 40;
           const imageData = ctx.getImageData(0, 0, estimate.width, estimate.height);
-          const rgbaCopy = new Uint8Array(imageData.data);
-          job.sendGifFrame(i, rgbaCopy.buffer, delayMs, settings.dither);
+          await job.sendGifFrame(i, getTransferableRgbaBuffer(imageData), delayMs, settings.dither);
         } else {
-          const webpQuality = settings.losslessWebp ? 1.0 : settings.quality / 100;
+          const webpQuality = settings.quality / 100;
           const webpBuffer = await canvasToWebpBytes(canvas, webpQuality);
-          job.sendWebpFrame(i, webpBuffer, delayMs);
+          await job.sendWebpFrame(i, webpBuffer, webpFrameDurationMs);
         }
       }
     }
@@ -515,17 +759,22 @@ export async function convertVideoInBrowser(params: ConvertVideoParams): Promise
     throwIfAborted(signal);
     const bytes = await job.finish();
     const meta = FORMAT_META[settings.format];
+    const safeBytes =
+      bytes.buffer instanceof ArrayBuffer
+        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        : bytes.slice();
+    const outputBlob = new Blob([safeBytes], { type: meta.mimeType });
 
     return {
       format: settings.format,
-      bytes,
+      blob: outputBlob,
       mimeType: meta.mimeType,
       fileName: buildOutputFileName(videoInfo.displayName, settings.format),
       width: estimate.width,
       height: estimate.height,
       frameCount: totalFrames,
       durationMs: clipDurationMs,
-      fileSizeBytes: bytes.byteLength,
+      fileSizeBytes: outputBlob.size,
       audioOmittedNotice: audioResult?.omittedNotice ?? null,
     };
   } catch (err) {
@@ -540,6 +789,8 @@ export async function convertVideoInBrowser(params: ConvertVideoParams): Promise
     } catch {
       // Ignore encoder close errors.
     }
+    canvas.width = 0;
+    canvas.height = 0;
     video.removeAttribute('src');
     video.load();
     URL.revokeObjectURL(objectUrl);

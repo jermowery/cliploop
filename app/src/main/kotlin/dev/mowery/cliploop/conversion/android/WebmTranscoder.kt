@@ -17,6 +17,7 @@ import dev.mowery.cliploop.model.ConversionResult
 import dev.mowery.cliploop.model.ConversionSettings
 import dev.mowery.cliploop.model.OutputFormat
 import dev.mowery.cliploop.model.VideoMetadata
+import dev.mowery.cliploop.model.WebmCodec
 import java.io.File
 import java.nio.ByteBuffer
 import kotlin.math.roundToLong
@@ -90,7 +91,7 @@ class WebmTranscoder(context: Context) {
 
         val (preparedAudio, initialNotice) =
             prepareOptionalAudio(metadata, settings, timestampsUs.size, onProgress)
-        val codecMime = selectVideoMime(settings.webmCodec.mimeType)
+        val codecMime = selectVideoMime(settings.webmCodec.androidMimeType())
         val videoFormat =
             createVideoFormat(codecMime, targetWidth, targetHeight, bitrate, settings.fps)
 
@@ -395,6 +396,12 @@ class WebmTranscoder(context: Context) {
         }
         return idx
     }
+
+    private fun WebmCodec.androidMimeType(): String =
+        when (this) {
+            WebmCodec.VP8 -> MediaFormat.MIMETYPE_VIDEO_VP8
+            WebmCodec.VP9 -> MediaFormat.MIMETYPE_VIDEO_VP9
+        }
 
     private fun selectVideoMime(preferredMime: String): String {
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)

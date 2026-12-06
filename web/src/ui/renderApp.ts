@@ -6,6 +6,7 @@ import {
   isWebmCodecSupported,
 } from '../media/capabilities';
 import {
+  APP_TITLE_VERSION,
   FORMAT_META,
   RESOLUTION_PRESETS,
   type AppState,
@@ -15,13 +16,7 @@ import {
 } from '../types';
 import type { AppController } from './appController';
 import { TRIM_STEP_MS } from './appController';
-import {
-  formatBytes,
-  formatDuration,
-  formatFrameCount,
-  formatRemainingTime,
-  formatSpokenDuration,
-} from './formatters';
+import { formatBytes, formatDuration, formatFrameCount, formatRemainingTime } from './formatters';
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -88,6 +83,24 @@ function makeSwitchRow(params: {
   return row;
 }
 
+function openNativeDialog(dialog: HTMLDialogElement): void {
+  if (dialog.open) return;
+  if (typeof dialog.showModal === 'function') {
+    dialog.showModal();
+  } else {
+    dialog.setAttribute('open', '');
+  }
+}
+
+function closeNativeDialog(dialog: HTMLDialogElement): void {
+  if (!dialog.open && !dialog.hasAttribute('open')) return;
+  if (typeof dialog.close === 'function') {
+    dialog.close();
+  } else {
+    dialog.removeAttribute('open');
+  }
+}
+
 function getDiscardCopy(
   confirmation: DiscardConfirmation,
   format: OutputFormat,
@@ -122,6 +135,10 @@ function getDiscardCopy(
         confirmLabel: 'Leave',
         dismissLabel: 'Keep Editing',
       };
+    default: {
+      const exhaustive: never = confirmation;
+      return exhaustive;
+    }
   }
 }
 
@@ -133,26 +150,80 @@ function getRenderKey(state: AppState): string {
       state.videoInfo.displayName,
       state.videoInfo.durationMs,
       state.settings.format,
-      state.settings.losslessWebp,
       state.capabilities.webpEncodeSupported,
       state.capabilities.webmSupported,
+      state.capabilities.webmVp8Supported,
+      state.capabilities.webmVp9Supported,
     ].join('|');
   }
   return state.stage;
+}
+
+function buildExternalLinks(container: HTMLElement): void {
+  const srcLink = el('a', 'text-button', 'Source Code');
+  srcLink.href = 'https://github.com/jermowery/cliploop';
+  srcLink.target = '_blank';
+  srcLink.rel = 'noopener noreferrer';
+  const privLink = el('a', 'text-button', 'Privacy Policy');
+  privLink.href = 'https://mowery.dev/cliploop/privacy-policy.html';
+  privLink.target = '_blank';
+  privLink.rel = 'noopener noreferrer';
+  container.append(srcLink, privLink);
 }
 
 export function mountClipLoopApp(root: HTMLElement, controller: AppController): () => void {
   root.replaceChildren();
 
   const shell = el('div', 'app-shell');
+
+  // Whole-app drag and drop with depth counter to avoid child-element flicker.
+  let dragDepth = 0;
+  shell.addEventListener('dragenter', (event) => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    if (controller.getState().stage === 'CONVERTING') return;
+    dragDepth++;
+    shell.classList.add('is-drag-over');
+  });
+  shell.addEventListener('dragover', (event) => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+  });
+  shell.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      shell.classList.remove('is-drag-over');
+    }
+  });
+  shell.addEventListener('drop', (event) => {
+    event.preventDefault();
+    dragDepth = 0;
+    shell.classList.remove('is-drag-over');
+    if (controller.getState().stage === 'CONVERTING') return;
+    const dropped = event.dataTransfer?.files?.[0];
+    if (dropped) {
+      void controller.selectVideoFile(dropped);
+    }
+  });
+
+  // Persistent header nodes (never replaced on progress/slider updates).
   const header = el('header', 'app-bar');
   const headerInner = el('div', 'app-bar-inner');
   const navSlot = el('div', 'app-bar-slot');
+  const backBtn = makeButton('', 'icon-button', () => controller.navigateBack(), {
+    testId: 'top_bar_back_button',
+    ariaLabel: 'Back',
+  });
+  backBtn.innerHTML =
+    '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg>';
+  backBtn.hidden = true;
+  navSlot.append(backBtn);
+
   const titleEl = el('h1', 'app-bar-title', 'ClipLoop');
   const actionSlot = el('div', 'app-bar-actions');
-  const offlineBadge = el('span', 'offline-badge');
+  const offlineBadge = el('span', 'offline-badge', '100% Offline');
   offlineBadge.dataset.testid = 'offline_badge';
-  const aboutBtn = makeButton('Info', 'icon-button', () => controller.openAboutModal(), {
+  const aboutBtn = makeButton('', 'icon-button', () => controller.openAboutModal(), {
     testId: 'about_button',
     ariaLabel: 'About and License',
   });
@@ -166,8 +237,9 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
   const fileInput = el('input', 'sr-only');
   fileInput.type = 'file';
   fileInput.accept = 'video/*';
+  fileInput.tabIndex = -1;
+  fileInput.setAttribute('aria-hidden', 'true');
   fileInput.dataset.testid = 'video_file_input';
-  fileInput.setAttribute('aria-label', 'Select video file');
   fileInput.addEventListener('change', () => {
     const file = fileInput.files?.[0];
     fileInput.value = '';
@@ -177,28 +249,177 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
   });
 
   const main = el('main', 'app-main');
-  const errorContainer = el('div');
+
+  // Persistent error banner.
+  const errorBanner = el('div', 'error-banner');
+  errorBanner.role = 'alert';
+  errorBanner.dataset.testid = 'error_banner';
+  errorBanner.hidden = true;
+  const errorBannerText = el('span', 'error-banner-text');
+  const dismissErrorBtn = makeButton('Dismiss', 'text-button', () => controller.dismissError(), {
+    ariaLabel: 'Dismiss error',
+    testId: 'dismiss_error_button',
+  });
+  errorBanner.append(errorBannerText, dismissErrorBtn);
+
+  // Persistent SW update banner (only visible when update waiting & not converting).
+  const updateBanner = el('div', 'update-banner');
+  updateBanner.role = 'status';
+  updateBanner.dataset.testid = 'sw_update_banner';
+  updateBanner.hidden = true;
+  updateBanner.append(el('span', 'update-banner-text', 'A new version of ClipLoop is ready.'));
+  updateBanner.append(
+    makeButton('Reload', 'text-button', () => controller.applySwUpdate(), {
+      testId: 'sw_reload_button',
+    }),
+  );
+
   const stageContainer = el('div', 'stage-container');
-  main.append(errorContainer, stageContainer);
+  main.append(updateBanner, errorBanner, stageContainer);
 
-  const bottomSlot = el('div', 'bottom-bar-slot');
-  const snackbarSlot = el('div', 'snackbar-slot');
-  const modalSlot = el('div', 'modal-slot');
+  // Persistent bottom Estimated Output Bar.
+  const bottomBar = el('div', 'estimated-bar');
+  bottomBar.dataset.testid = 'estimated_size_bar';
+  bottomBar.hidden = true;
+  const bottomInner = el('div', 'estimated-bar-inner');
+  const bottomLeft = el('div', 'estimated-bar-copy');
+  bottomLeft.append(el('span', 'estimated-label', 'Estimated output'));
+  const bottomDetails = el('span', 'estimated-details');
+  bottomLeft.append(bottomDetails);
+  const bottomSize = el('span', 'estimated-size');
+  bottomSize.dataset.testid = 'estimated_size_value';
+  bottomInner.append(bottomLeft, bottomSize);
+  bottomBar.append(bottomInner);
 
-  shell.append(header, fileInput, main, bottomSlot, snackbarSlot, modalSlot);
+  // Persistent snackbar.
+  const snackbar = el('div', 'snackbar');
+  snackbar.role = 'status';
+  snackbar.setAttribute('aria-live', 'polite');
+  snackbar.dataset.testid = 'snackbar';
+  snackbar.hidden = true;
+  const snackbarText = el('span');
+  const snackbarDismiss = makeButton('OK', 'snackbar-dismiss', () => controller.dismissSnackbar(), {
+    ariaLabel: 'Dismiss notification',
+  });
+  snackbar.append(snackbarText, snackbarDismiss);
+
+  // Persistent native <dialog> for About.
+  const aboutDialog = el('dialog', 'modal-dialog');
+  aboutDialog.dataset.testid = 'about_dialog';
+  aboutDialog.setAttribute('aria-labelledby', 'about-dialog-title');
+  aboutDialog.setAttribute('aria-describedby', 'about-dialog-desc');
+  const aboutTitle = el('h2', 'modal-title', APP_TITLE_VERSION);
+  aboutTitle.id = 'about-dialog-title';
+  const aboutDesc = el(
+    'p',
+    'body-text',
+    '100% offline video converter for Animated GIF, Animated WebP, and WebM. Zero ads, zero analytics, zero telemetry, and zero uploads.',
+  );
+  aboutDesc.id = 'about-dialog-desc';
+  const aboutLinks = el('div', 'chip-row');
+  buildExternalLinks(aboutLinks);
+  const aboutActions = el('div', 'modal-actions');
+  aboutActions.append(
+    makeButton(
+      'Open Source Licenses',
+      'outlined-button',
+      () => {
+        lastFocusedBeforeDialog = null;
+        controller.openLicensesView();
+      },
+      { testId: 'open_licenses_button' },
+    ),
+    makeButton('Close', 'text-button', () => controller.closeAboutModal(), {
+      testId: 'close_about_button',
+    }),
+  );
+  aboutDialog.append(
+    aboutTitle,
+    aboutDesc,
+    el('p', 'section-heading', 'License: GNU GPL v3.0 or later (GPL-3.0-or-later)'),
+    el(
+      'p',
+      'muted-text',
+      'Includes Kotlin/Wasm standard library (Apache License 2.0) and Workbox offline service worker runtime (MIT License).',
+    ),
+    aboutLinks,
+    aboutActions,
+  );
+  aboutDialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    controller.closeAboutModal();
+  });
+  aboutDialog.addEventListener('close', () => {
+    if (prevAboutOpen) {
+      prevAboutOpen = false;
+      controller.closeAboutModal();
+    }
+  });
+
+  // Persistent native <dialog> for Discard Confirmation (never torn down during progress ticks).
+  const discardDialog = el('dialog', 'modal-dialog');
+  discardDialog.setAttribute('role', 'alertdialog');
+  discardDialog.dataset.testid = 'discard_confirmation_dialog';
+  discardDialog.setAttribute('aria-labelledby', 'discard-dialog-title');
+  discardDialog.setAttribute('aria-describedby', 'discard-dialog-body');
+  const discardTitle = el('h2', 'modal-title');
+  discardTitle.id = 'discard-dialog-title';
+  const discardBody = el('p', 'body-text');
+  discardBody.id = 'discard-dialog-body';
+  const discardDismissBtn = makeButton(
+    'Cancel',
+    'text-button',
+    () => controller.dismissConfirmation(),
+    {
+      testId: 'dismiss_discard_button',
+    },
+  );
+  const discardConfirmBtn = makeButton(
+    'Confirm',
+    'text-button danger-text',
+    () => controller.confirmDiscard(),
+    { testId: 'confirm_discard_button' },
+  );
+  const discardActions = el('div', 'modal-actions');
+  discardActions.append(discardDismissBtn, discardConfirmBtn);
+  discardDialog.append(discardTitle, discardBody, discardActions);
+  discardDialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    controller.dismissConfirmation();
+  });
+  discardDialog.addEventListener('close', () => {
+    if (prevConfirmation !== null) {
+      prevConfirmation = null;
+      controller.dismissConfirmation();
+    }
+  });
+
+  shell.append(header, fileInput, main, bottomBar, snackbar, aboutDialog, discardDialog);
   root.append(shell);
 
   let currentRenderKey = '';
   let showFullGpl = false;
   let showFullApache = false;
+  let showFullWorkbox = false;
+
+  let prevBackLabel = '';
+  let prevTitle = 'ClipLoop';
+  let prevOffline: boolean | null = null;
+  let prevErrorMessage: string | null = null;
+  let prevSnackbarMessage: string | null = null;
+  let prevAboutOpen = false;
+  let prevConfirmation: DiscardConfirmation | null = null;
+  let lastFocusedBeforeDialog: HTMLElement | null = null;
+  let pendingFormatFocus: OutputFormat | null = null;
 
   const openFilePicker = () => {
     fileInput.click();
   };
 
   function updateHeader(state: AppState): void {
-    navSlot.replaceChildren();
-    if (state.showLicensesView || state.stage !== 'HOME') {
+    const showBack = state.showLicensesView || state.stage !== 'HOME';
+    backBtn.hidden = !showBack;
+    if (showBack) {
       const backLabel = state.showLicensesView
         ? 'Back'
         : state.stage === 'RESULT'
@@ -208,99 +429,99 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
             : state.stage === 'LOADING_VIDEO'
               ? 'Cancel loading and go back'
               : 'Back to home';
-      const backBtn = makeButton('', 'icon-button', () => controller.navigateBack(), {
-        testId: 'top_bar_back_button',
-        ariaLabel: backLabel,
-      });
-      backBtn.innerHTML =
-        '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg>';
-      navSlot.append(backBtn);
+      if (backLabel !== prevBackLabel) {
+        prevBackLabel = backLabel;
+        backBtn.setAttribute('aria-label', backLabel);
+      }
     }
 
-    titleEl.textContent = state.showLicensesView ? 'Open Source Licenses' : 'ClipLoop';
-    offlineBadge.textContent = state.isOffline ? 'Offline Mode' : '100% Offline';
-    offlineBadge.classList.toggle('is-offline', state.isOffline);
+    const nextTitle = state.showLicensesView ? 'Open Source Licenses' : 'ClipLoop';
+    if (nextTitle !== prevTitle) {
+      prevTitle = nextTitle;
+      titleEl.textContent = nextTitle;
+    }
+
+    if (state.isOffline !== prevOffline) {
+      prevOffline = state.isOffline;
+      offlineBadge.textContent = state.isOffline ? 'Offline Mode' : '100% Offline';
+      offlineBadge.classList.toggle('is-offline', state.isOffline);
+    }
   }
 
-  function updateErrorBanner(state: AppState): void {
-    errorContainer.replaceChildren();
-    if (!state.errorMessage) return;
+  function updateBannersAndBars(state: AppState): void {
+    updateBanner.hidden = !(state.swUpdateAvailable && state.stage !== 'CONVERTING');
 
-    const banner = el('div', 'error-banner');
-    banner.role = 'alert';
-    banner.dataset.testid = 'error_banner';
-    const text = el('span', 'error-banner-text', state.errorMessage);
-    const dismissBtn = makeButton('Dismiss', 'text-button', () => controller.dismissError(), {
-      ariaLabel: 'Dismiss error',
-      testId: 'dismiss_error_button',
-    });
-    banner.append(text, dismissBtn);
-    errorContainer.append(banner);
+    if (state.errorMessage !== prevErrorMessage) {
+      prevErrorMessage = state.errorMessage;
+      if (state.errorMessage) {
+        errorBannerText.textContent = state.errorMessage;
+        errorBanner.hidden = false;
+      } else {
+        errorBanner.hidden = true;
+      }
+    }
+
+    if (state.snackbarMessage !== prevSnackbarMessage) {
+      prevSnackbarMessage = state.snackbarMessage;
+      if (state.snackbarMessage) {
+        snackbarText.textContent = state.snackbarMessage;
+        snackbar.hidden = false;
+      } else {
+        snackbar.hidden = true;
+      }
+    }
+
+    if (!state.showLicensesView && state.stage === 'EDITOR' && state.estimate) {
+      bottomDetails.textContent = `${state.estimate.width}×${state.estimate.height} · ${formatFrameCount(state.estimate.frameCount)} · Approx.`;
+      bottomSize.textContent = `~${formatBytes(state.estimate.estimatedBytes)}`;
+      bottomBar.hidden = false;
+    } else {
+      bottomBar.hidden = true;
+    }
   }
 
-  function updateSnackbar(state: AppState): void {
-    snackbarSlot.replaceChildren();
-    if (!state.snackbarMessage) return;
-    const toast = el('div', 'snackbar');
-    toast.role = 'status';
-    toast.setAttribute('aria-live', 'polite');
-    toast.dataset.testid = 'snackbar';
-    toast.append(el('span', '', state.snackbarMessage));
-    toast.append(
-      makeButton('OK', 'snackbar-dismiss', () => controller.dismissSnackbar(), {
-        ariaLabel: 'Dismiss notification',
-      }),
-    );
-    snackbarSlot.append(toast);
-  }
+  function updateDialogs(state: AppState): void {
+    if (state.showAboutModal !== prevAboutOpen) {
+      prevAboutOpen = state.showAboutModal;
+      if (state.showAboutModal) {
+        lastFocusedBeforeDialog =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        openNativeDialog(aboutDialog);
+      } else {
+        closeNativeDialog(aboutDialog);
+        if (lastFocusedBeforeDialog?.isConnected) {
+          lastFocusedBeforeDialog.focus();
+        }
+        lastFocusedBeforeDialog = null;
+      }
+    }
 
-  function updateBottomBar(state: AppState): void {
-    bottomSlot.replaceChildren();
-    if (state.showLicensesView || state.stage !== 'EDITOR' || !state.estimate) return;
-
-    const bar = el('div', 'estimated-bar');
-    bar.dataset.testid = 'estimated_size_bar';
-    const inner = el('div', 'estimated-bar-inner');
-
-    const left = el('div', 'estimated-bar-copy');
-    left.append(el('span', 'estimated-label', 'Estimated output'));
-    const framesLabel = formatFrameCount(state.estimate.frameCount);
-    left.append(
-      el(
-        'span',
-        'estimated-details',
-        `${state.estimate.width}×${state.estimate.height} · ${framesLabel} · Approx.`,
-      ),
-    );
-
-    const sizeEl = el('span', 'estimated-size', `~${formatBytes(state.estimate.estimatedBytes)}`);
-    sizeEl.dataset.testid = 'estimated_size_value';
-
-    inner.append(left, sizeEl);
-    bar.append(inner);
-    bottomSlot.append(bar);
+    if (state.pendingConfirmation !== prevConfirmation) {
+      prevConfirmation = state.pendingConfirmation;
+      if (state.pendingConfirmation) {
+        lastFocusedBeforeDialog =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const format = state.result?.format ?? state.settings?.format ?? 'GIF';
+        const copy = getDiscardCopy(state.pendingConfirmation, format);
+        discardTitle.textContent = copy.title;
+        discardBody.textContent = copy.body;
+        discardDismissBtn.textContent = copy.dismissLabel;
+        discardConfirmBtn.textContent = copy.confirmLabel;
+        openNativeDialog(discardDialog);
+      } else {
+        closeNativeDialog(discardDialog);
+        if (lastFocusedBeforeDialog?.isConnected) {
+          lastFocusedBeforeDialog.focus();
+        }
+        lastFocusedBeforeDialog = null;
+      }
+    }
   }
 
   function buildHomeSection(): HTMLElement {
     const wrapper = el('section', 'stack');
 
     const heroCard = el('div', 'card hero-card');
-    heroCard.addEventListener('dragover', (event) => {
-      event.preventDefault();
-      heroCard.classList.add('is-drag-over');
-    });
-    heroCard.addEventListener('dragleave', () => {
-      heroCard.classList.remove('is-drag-over');
-    });
-    heroCard.addEventListener('drop', (event) => {
-      event.preventDefault();
-      heroCard.classList.remove('is-drag-over');
-      const dropped = event.dataTransfer?.files?.[0];
-      if (dropped) {
-        void controller.selectVideoFile(dropped);
-      }
-    });
-
     const iconBadge = el('div', 'hero-icon');
     iconBadge.setAttribute('aria-hidden', 'true');
     iconBadge.innerHTML =
@@ -315,14 +536,16 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
     const dropHint = el(
       'p',
       'drop-hint',
-      'Drag & drop a video file here, or pick one from your device.',
+      'Drag & drop a video file anywhere here, or pick one from your device.',
     );
 
     const pickButton = makeButton(
       'Pick Video or Drop Here',
       'primary-button full-width',
       openFilePicker,
-      { testId: 'pick_video_button' },
+      {
+        testId: 'pick_video_button',
+      },
     );
 
     heroCard.append(iconBadge, headline, description, dropHint, pickButton);
@@ -352,9 +575,10 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
 
   function buildLoadingSection(): HTMLElement {
     const card = el('section', 'card loading-card');
+    card.role = 'status';
     card.setAttribute('aria-live', 'polite');
     const spinner = el('div', 'spinner');
-    spinner.setAttribute('aria-label', 'Inspecting selected video');
+    spinner.setAttribute('aria-hidden', 'true');
     card.append(spinner, el('p', 'loading-title', 'Inspecting video…'));
     return card;
   }
@@ -382,14 +606,12 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
     const metaCol = el('div', 'source-meta');
     metaCol.append(el('div', 'source-name', info.displayName));
     const sizePart = info.fileSizeBytes ? ` · ${formatBytes(info.fileSizeBytes)}` : '';
-    const metaLine = el(
-      'div',
-      'source-submeta',
-      `${info.width}×${info.height} · ${formatDuration(info.durationMs)}${sizePart}`,
-    );
-    metaLine.setAttribute(
-      'aria-label',
-      `${info.width} by ${info.height} pixels, duration ${formatSpokenDuration(info.durationMs)}${sizePart}`,
+    metaCol.append(
+      el(
+        'p',
+        'source-submeta',
+        `${info.width}×${info.height} · ${formatDuration(info.durationMs)}${sizePart}`,
+      ),
     );
     const changeRow = el('div', 'inline-actions');
     changeRow.append(
@@ -397,7 +619,7 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
         testId: 'change_video_button',
       }),
     );
-    metaCol.append(metaLine, changeRow);
+    metaCol.append(changeRow);
     sourceCard.append(thumbBox, metaCol);
 
     // Format Selector
@@ -416,7 +638,10 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
         makeButton(
           FORMAT_META[fmt].displayName,
           `segmented-button${settings.format === fmt ? ' is-selected' : ''}`,
-          () => controller.selectFormat(fmt),
+          () => {
+            pendingFormatFocus = fmt;
+            controller.selectFormat(fmt);
+          },
           {
             testId: `format_${fmt}`,
             ariaLabel: `Output format ${FORMAT_META[fmt].displayName}`,
@@ -448,17 +673,15 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
     startRange.type = 'range';
     startRange.min = '0';
     startRange.max = String(info.durationMs);
-    startRange.step = '50';
+    startRange.step = '1';
     startRange.value = String(settings.startMs);
     startRange.dataset.testid = 'trim_start_slider';
     startRange.setAttribute('aria-label', 'Trim start time');
     startRange.addEventListener('input', () => {
       const val = Number(startRange.value);
+      const currentEnd = controller.getState().settings?.endMs ?? info.durationMs;
       const minGap = info.durationMs > 100 ? 100 : 0;
-      const clampedStart = Math.min(
-        val,
-        Math.max(0, controller.getState().settings!.endMs - minGap),
-      );
+      const clampedStart = Math.min(val, Math.max(0, currentEnd - minGap));
       controller.updateSettings({ startMs: clampedStart });
     });
     startLabel.append(startRange);
@@ -469,48 +692,47 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
     endRange.type = 'range';
     endRange.min = '0';
     endRange.max = String(info.durationMs);
-    endRange.step = '50';
+    endRange.step = '1';
     endRange.value = String(settings.endMs);
     endRange.dataset.testid = 'trim_end_slider';
     endRange.setAttribute('aria-label', 'Trim end time');
     endRange.addEventListener('input', () => {
       const val = Number(endRange.value);
+      const currentStart = controller.getState().settings?.startMs ?? 0;
       const minGap = info.durationMs > 100 ? 100 : 0;
-      const clampedEnd = Math.max(
-        val,
-        Math.min(info.durationMs, controller.getState().settings!.startMs + minGap),
-      );
+      const clampedEnd = Math.max(val, Math.min(info.durationMs, currentStart + minGap));
       controller.updateSettings({ endMs: clampedEnd });
     });
     endLabel.append(endRange);
     trimSliders.append(startLabel, endLabel);
 
     const trimButtons = el('div', 'chip-row');
-    const startDecBtn = makeButton(
-      'Start -0.5s',
-      'outlined-button compact',
-      () => controller.stepTrim('start', -TRIM_STEP_MS),
-      { testId: 'trim_start_dec', ariaLabel: 'Decrease start time by 0.5 seconds' },
+    trimButtons.append(
+      makeButton(
+        'Start -0.5s',
+        'outlined-button compact',
+        () => controller.stepTrim('start', -TRIM_STEP_MS),
+        { testId: 'trim_start_dec', ariaLabel: 'Decrease start time by 0.5 seconds' },
+      ),
+      makeButton(
+        'Start +0.5s',
+        'outlined-button compact',
+        () => controller.stepTrim('start', TRIM_STEP_MS),
+        { testId: 'trim_start_inc', ariaLabel: 'Increase start time by 0.5 seconds' },
+      ),
+      makeButton(
+        'End -0.5s',
+        'outlined-button compact',
+        () => controller.stepTrim('end', -TRIM_STEP_MS),
+        { testId: 'trim_end_dec', ariaLabel: 'Decrease end time by 0.5 seconds' },
+      ),
+      makeButton(
+        'End +0.5s',
+        'outlined-button compact',
+        () => controller.stepTrim('end', TRIM_STEP_MS),
+        { testId: 'trim_end_inc', ariaLabel: 'Increase end time by 0.5 seconds' },
+      ),
     );
-    const startIncBtn = makeButton(
-      'Start +0.5s',
-      'outlined-button compact',
-      () => controller.stepTrim('start', TRIM_STEP_MS),
-      { testId: 'trim_start_inc', ariaLabel: 'Increase start time by 0.5 seconds' },
-    );
-    const endDecBtn = makeButton(
-      'End -0.5s',
-      'outlined-button compact',
-      () => controller.stepTrim('end', -TRIM_STEP_MS),
-      { testId: 'trim_end_dec', ariaLabel: 'Decrease end time by 0.5 seconds' },
-    );
-    const endIncBtn = makeButton(
-      'End +0.5s',
-      'outlined-button compact',
-      () => controller.stepTrim('end', TRIM_STEP_MS),
-      { testId: 'trim_end_inc', ariaLabel: 'Increase end time by 0.5 seconds' },
-    );
-    trimButtons.append(startDecBtn, startIncBtn, endDecBtn, endIncBtn);
     trimCard.append(trimHeader, trimSliders, trimButtons);
 
     // Resolution, FPS & Quality Card
@@ -558,7 +780,7 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
 
     qualityCard.append(resHeader, presetRow, fpsHeader, fpsSlider);
 
-    if (settings.format !== 'GIF' && !(settings.format === 'WEBP' && settings.losslessWebp)) {
+    if (settings.format !== 'GIF') {
       const qHeader = el('div', 'card-header-row');
       qHeader.append(el('h2', 'section-heading', 'Quality'));
       const qReadout = el('span', 'value-pill');
@@ -610,18 +832,7 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
           onChange: (checked) => controller.updateSettings({ dither: checked }),
         }),
       );
-    } else if (settings.format === 'WEBP') {
-      optionsCard.append(
-        makeSwitchRow({
-          id: 'opt-lossless-webp',
-          title: 'Lossless WebP',
-          subtitle: 'Exact pixel quality with larger file sizes',
-          checked: settings.losslessWebp,
-          testId: 'lossless_webp_switch',
-          onChange: (checked) => controller.updateSettings({ losslessWebp: checked }),
-        }),
-      );
-    } else {
+    } else if (settings.format === 'WEBM') {
       optionsCard.append(el('span', 'field-label', 'Video Codec'));
       const codecRow = el('div', 'chip-row');
       (['VP8', 'VP9'] as const).forEach((codec: WebmCodec) => {
@@ -657,7 +868,6 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
       );
     }
 
-    // Playback Performance Warning Card (visibility toggled in patchEditorValues)
     const warningCard = el('div', 'warning-card');
     warningCard.dataset.testid = 'playback_performance_warning';
     warningCard.setAttribute('aria-live', 'polite');
@@ -769,6 +979,19 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
     if (warningCard) {
       warningCard.hidden = !estimate.hasPlaybackPerformanceWarning;
     }
+
+    const loopSwitch = stageContainer.querySelector<HTMLInputElement>(
+      '[data-testid="loop_switch"]',
+    );
+    if (loopSwitch) loopSwitch.checked = settings.loopCount === 0;
+    const ditherSwitch = stageContainer.querySelector<HTMLInputElement>(
+      '[data-testid="dither_switch"]',
+    );
+    if (ditherSwitch) ditherSwitch.checked = settings.dither;
+    const audioSwitch = stageContainer.querySelector<HTMLInputElement>(
+      '[data-testid="include_audio_switch"]',
+    );
+    if (audioSwitch) audioSwitch.checked = settings.includeAudio && info.hasAudio;
   }
 
   function buildConvertingSection(state: AppState): HTMLElement {
@@ -784,17 +1007,17 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
 
     const statusEl = el('p', 'converting-status');
     statusEl.dataset.testid = 'conversion_status_text';
+    statusEl.setAttribute('aria-live', 'polite');
 
     const etaEl = el('p', 'converting-eta');
     etaEl.dataset.testid = 'conversion_eta_text';
+    etaEl.setAttribute('aria-live', 'polite');
 
     const cancelBtn = makeButton(
       'Cancel',
       'outlined-button',
       () => controller.requestCancelConversion(),
-      {
-        testId: 'cancel_button',
-      },
+      { testId: 'cancel_button' },
     );
 
     card.append(progressEl, statusEl, etaEl, cancelBtn);
@@ -807,7 +1030,10 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
     const bar = stageContainer.querySelector<HTMLProgressElement>(
       '[data-testid="conversion_progress_bar"]',
     );
-    if (bar) bar.value = pct;
+    if (bar) {
+      bar.value = pct;
+      bar.setAttribute('aria-valuetext', `${pct}%`);
+    }
 
     const statusEl = stageContainer.querySelector<HTMLElement>(
       '[data-testid="conversion_status_text"]',
@@ -884,7 +1110,9 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
         state.isSaved ? 'Saved' : 'Save',
         'primary-button',
         () => controller.saveResult(),
-        { testId: 'save_button' },
+        {
+          testId: 'save_button',
+        },
       ),
       makeButton('Share', 'primary-button', () => void controller.shareResult(), {
         testId: 'share_button',
@@ -905,12 +1133,19 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
     return card;
   }
 
-  function buildLicensesSection(state: AppState): HTMLElement {
+  function patchResultValues(state: AppState): void {
+    const saveBtn = stageContainer.querySelector<HTMLButtonElement>('[data-testid="save_button"]');
+    if (saveBtn) {
+      saveBtn.textContent = state.isSaved ? 'Saved' : 'Save';
+    }
+  }
+
+  function buildLicensesSection(): HTMLElement {
     const stack = el('section', 'stack');
     stack.dataset.testid = 'licenses_view';
 
     const appCard = el('div', 'card section-card');
-    appCard.append(el('h2', 'section-heading-lg', 'ClipLoop 1.5.0'));
+    appCard.append(el('h2', 'section-heading-lg', APP_TITLE_VERSION));
     appCard.append(el('p', 'muted-text', 'Copyright © ClipLoop Contributors · GPL-3.0-or-later'));
     appCard.append(
       el(
@@ -921,190 +1156,130 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
     );
 
     const appLinks = el('div', 'chip-row');
-    const sourceLink = el('a', 'text-button', 'Source Code');
-    sourceLink.href = 'https://github.com/jermowery/cliploop';
-    sourceLink.target = '_blank';
-    sourceLink.rel = 'noopener noreferrer';
-    const privacyLink = el('a', 'text-button', 'Privacy Policy');
-    privacyLink.href = 'https://mowery.dev/cliploop/privacy-policy.html';
-    privacyLink.target = '_blank';
-    privacyLink.rel = 'noopener noreferrer';
+    buildExternalLinks(appLinks);
+
+    const gplPre = el('pre', 'license-pre');
+    gplPre.dataset.testid = 'gpl_license_full_text';
+    gplPre.hidden = !showFullGpl;
+
     const toggleGpl = makeButton(
       showFullGpl ? 'Hide GPLv3' : 'View GPLv3',
       'text-button',
       () => {
         showFullGpl = !showFullGpl;
-        render(controller.getState());
+        toggleGpl.textContent = showFullGpl ? 'Hide GPLv3' : 'View GPLv3';
+        toggleGpl.setAttribute('aria-expanded', String(showFullGpl));
+        gplPre.hidden = !showFullGpl;
+        patchLicensesValues(controller.getState());
       },
       { testId: 'toggle_gpl_text' },
     );
-    appLinks.append(sourceLink, privacyLink, toggleGpl);
-    appCard.append(appLinks);
-
-    if (showFullGpl) {
-      const pre = el(
-        'pre',
-        'license-pre',
-        state.gplLicenseText === null
-          ? 'Loading GNU General Public License v3.0…'
-          : state.gplLicenseText ||
-              'GNU General Public License v3.0 (see LICENSE in source repository).',
-      );
-      pre.dataset.testid = 'gpl_license_full_text';
-      appCard.append(pre);
-    }
+    toggleGpl.setAttribute('aria-expanded', String(showFullGpl));
+    appLinks.append(toggleGpl);
+    appCard.append(appLinks, gplPre);
 
     const thirdPartyHeading = el('h2', 'section-heading', 'Third-Party Open Source Libraries');
+
     const kotlinCard = el('div', 'card section-card');
-    kotlinCard.append(el('h3', 'section-heading', 'Kotlin Standard Library & Kotlin/Wasm'));
-    kotlinCard.append(el('p', 'muted-text', 'JetBrains s.r.o. · Apache License, Version 2.0'));
+    const kotlinHeader = el('div', 'card-header-row');
+    kotlinHeader.append(el('h3', 'section-heading', 'Kotlin Standard Library & Kotlin/Wasm'));
+    const apachePre = el('pre', 'license-pre');
+    apachePre.dataset.testid = 'apache_license_full_text';
+    apachePre.hidden = !showFullApache;
+    const toggleApache = makeButton(
+      showFullApache ? 'Hide Apache-2.0' : 'View Apache-2.0',
+      'text-button',
+      () => {
+        showFullApache = !showFullApache;
+        toggleApache.textContent = showFullApache ? 'Hide Apache-2.0' : 'View Apache-2.0';
+        toggleApache.setAttribute('aria-expanded', String(showFullApache));
+        apachePre.hidden = !showFullApache;
+        patchLicensesValues(controller.getState());
+      },
+      { testId: 'toggle_apache_text' },
+    );
+    toggleApache.setAttribute('aria-expanded', String(showFullApache));
+    kotlinHeader.append(toggleApache);
+    kotlinCard.append(
+      kotlinHeader,
+      el('p', 'muted-text', 'JetBrains s.r.o. · Apache License, Version 2.0'),
+      apachePre,
+    );
 
     const workboxCard = el('div', 'card section-card');
-    workboxCard.append(el('h3', 'section-heading', 'Workbox Service Worker Runtime'));
-    workboxCard.append(el('p', 'muted-text', 'Google LLC · MIT License'));
-
-    const apacheCard = el('div', 'card section-card');
-    const apacheHeader = el('div', 'card-header-row');
-    apacheHeader.append(el('h3', 'section-heading', 'Apache License, Version 2.0'));
-    apacheHeader.append(
-      makeButton(
-        showFullApache ? 'Hide Full Text' : 'View Full Text',
-        'text-button',
-        () => {
-          showFullApache = !showFullApache;
-          render(controller.getState());
-        },
-        { testId: 'toggle_apache_text' },
-      ),
+    const workboxHeader = el('div', 'card-header-row');
+    workboxHeader.append(el('h3', 'section-heading', 'Workbox Service Worker Runtime'));
+    const workboxPre = el('pre', 'license-pre');
+    workboxPre.dataset.testid = 'workbox_license_full_text';
+    workboxPre.hidden = !showFullWorkbox;
+    const toggleWorkbox = makeButton(
+      showFullWorkbox ? 'Hide MIT' : 'View MIT',
+      'text-button',
+      () => {
+        showFullWorkbox = !showFullWorkbox;
+        toggleWorkbox.textContent = showFullWorkbox ? 'Hide MIT' : 'View MIT';
+        toggleWorkbox.setAttribute('aria-expanded', String(showFullWorkbox));
+        workboxPre.hidden = !showFullWorkbox;
+        patchLicensesValues(controller.getState());
+      },
+      { testId: 'toggle_workbox_text' },
     );
-    apacheCard.append(apacheHeader);
-    if (showFullApache) {
-      const pre = el(
-        'pre',
-        'license-pre',
-        state.apacheLicenseText === null
-          ? 'Loading Apache License 2.0…'
-          : state.apacheLicenseText ||
-              'Apache License, Version 2.0 (see https://www.apache.org/licenses/LICENSE-2.0.txt).',
-      );
-      pre.dataset.testid = 'apache_license_full_text';
-      apacheCard.append(pre);
-    }
+    toggleWorkbox.setAttribute('aria-expanded', String(showFullWorkbox));
+    workboxHeader.append(toggleWorkbox);
+    workboxCard.append(
+      workboxHeader,
+      el('p', 'muted-text', 'Google LLC · MIT License'),
+      workboxPre,
+    );
 
-    stack.append(appCard, thirdPartyHeading, kotlinCard, workboxCard, apacheCard);
+    stack.append(appCard, thirdPartyHeading, kotlinCard, workboxCard);
     return stack;
   }
 
-  function updateModals(state: AppState): void {
-    modalSlot.replaceChildren();
-
-    if (state.showAboutModal) {
-      const backdrop = el('div', 'modal-backdrop');
-      const dialog = el('div', 'modal-dialog');
-      dialog.role = 'dialog';
-      dialog.setAttribute('aria-modal', 'true');
-      dialog.setAttribute('aria-labelledby', 'about-dialog-title');
-      dialog.dataset.testid = 'about_dialog';
-
-      const title = el('h2', 'modal-title', 'ClipLoop 1.5.0');
-      title.id = 'about-dialog-title';
-      dialog.append(title);
-      dialog.append(
-        el(
-          'p',
-          'body-text',
-          '100% offline video converter for Animated GIF, Animated WebP, and WebM. Zero ads, zero analytics, zero telemetry, and zero uploads.',
-        ),
-      );
-      dialog.append(
-        el('p', 'section-heading', 'License: GNU GPL v3.0 or later (GPL-3.0-or-later)'),
-      );
-      dialog.append(
-        el(
-          'p',
-          'muted-text',
-          'Includes Kotlin/Wasm standard library (Apache License 2.0) and Workbox offline service worker runtime (MIT License).',
-        ),
-      );
-
-      const links = el('div', 'chip-row');
-      const src = el('a', 'text-button', 'Source Code');
-      src.href = 'https://github.com/jermowery/cliploop';
-      src.target = '_blank';
-      src.rel = 'noopener noreferrer';
-      const priv = el('a', 'text-button', 'Privacy Policy');
-      priv.href = 'https://mowery.dev/cliploop/privacy-policy.html';
-      priv.target = '_blank';
-      priv.rel = 'noopener noreferrer';
-      links.append(src, priv);
-
-      const actions = el('div', 'modal-actions');
-      actions.append(
-        makeButton('Open Source Licenses', 'outlined-button', () => controller.openLicensesView(), {
-          testId: 'open_licenses_button',
-        }),
-        makeButton('Close', 'text-button', () => controller.closeAboutModal(), {
-          testId: 'close_about_button',
-        }),
-      );
-
-      dialog.append(links, actions);
-      backdrop.append(dialog);
-      modalSlot.append(backdrop);
+  function patchLicensesValues(state: AppState): void {
+    const gplPre = stageContainer.querySelector<HTMLElement>(
+      '[data-testid="gpl_license_full_text"]',
+    );
+    if (gplPre && showFullGpl) {
+      gplPre.textContent =
+        state.gplLicenseText === null
+          ? 'Loading GNU General Public License v3.0…'
+          : state.gplLicenseText ||
+            'GNU General Public License v3.0 (see LICENSE in source repository).';
     }
 
-    if (state.pendingConfirmation) {
-      const format = state.result?.format ?? state.settings?.format ?? 'GIF';
-      const copy = getDiscardCopy(state.pendingConfirmation, format);
-      const backdrop = el('div', 'modal-backdrop');
-      const dialog = el('div', 'modal-dialog');
-      dialog.role = 'alertdialog';
-      dialog.setAttribute('aria-modal', 'true');
-      dialog.setAttribute('aria-labelledby', 'discard-dialog-title');
-      dialog.dataset.testid = 'discard_confirmation_dialog';
-
-      const title = el('h2', 'modal-title', copy.title);
-      title.id = 'discard-dialog-title';
-      dialog.append(title, el('p', 'body-text', copy.body));
-
-      const actions = el('div', 'modal-actions');
-      actions.append(
-        makeButton(copy.dismissLabel, 'text-button', () => controller.dismissConfirmation(), {
-          testId: 'dismiss_discard_button',
-        }),
-        makeButton(
-          copy.confirmLabel,
-          'text-button danger-text',
-          () => controller.confirmDiscard(),
-          {
-            testId: 'confirm_discard_button',
-          },
-        ),
-      );
-
-      dialog.append(actions);
-      backdrop.append(dialog);
-      modalSlot.append(backdrop);
+    const apachePre = stageContainer.querySelector<HTMLElement>(
+      '[data-testid="apache_license_full_text"]',
+    );
+    if (apachePre && showFullApache) {
+      apachePre.textContent =
+        state.apacheLicenseText === null
+          ? 'Loading Apache License 2.0…'
+          : state.apacheLicenseText ||
+            'Apache License, Version 2.0 (see https://www.apache.org/licenses/LICENSE-2.0.txt).';
     }
-  }
 
-  function patchResultValues(state: AppState): void {
-    const saveBtn = stageContainer.querySelector<HTMLButtonElement>('[data-testid="save_button"]');
-    if (saveBtn) {
-      saveBtn.textContent = state.isSaved ? 'Saved' : 'Save';
+    const workboxPre = stageContainer.querySelector<HTMLElement>(
+      '[data-testid="workbox_license_full_text"]',
+    );
+    if (workboxPre && showFullWorkbox) {
+      workboxPre.textContent =
+        state.workboxLicenseText === null
+          ? 'Loading Workbox MIT License…'
+          : state.workboxLicenseText || 'Workbox MIT License (Copyright Google LLC).';
     }
   }
 
   function render(state: AppState): void {
     updateHeader(state);
-    updateErrorBanner(state);
 
     const nextKey = getRenderKey(state);
-    if (nextKey !== currentRenderKey || state.showLicensesView) {
+    const stageChanged = nextKey !== currentRenderKey;
+    if (stageChanged) {
       currentRenderKey = nextKey;
       stageContainer.replaceChildren();
       if (state.showLicensesView) {
-        stageContainer.append(buildLicensesSection(state));
+        stageContainer.append(buildLicensesSection());
       } else {
         switch (state.stage) {
           case 'HOME':
@@ -1115,6 +1290,13 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
             break;
           case 'EDITOR':
             stageContainer.append(buildEditorSection(state));
+            if (pendingFormatFocus && state.settings?.format === pendingFormatFocus) {
+              const targetFormat = pendingFormatFocus;
+              pendingFormatFocus = null;
+              stageContainer
+                .querySelector<HTMLButtonElement>(`[data-testid="format_${targetFormat}"]`)
+                ?.focus();
+            }
             break;
           case 'CONVERTING':
             stageContainer.append(buildConvertingSection(state));
@@ -1126,17 +1308,21 @@ export function mountClipLoopApp(root: HTMLElement, controller: AppController): 
       }
     }
 
-    if (!state.showLicensesView && state.stage === 'EDITOR') {
+    if (state.showLicensesView) {
+      patchLicensesValues(state);
+    } else if (state.stage === 'EDITOR') {
       patchEditorValues(state);
-    } else if (!state.showLicensesView && state.stage === 'CONVERTING') {
+    } else if (state.stage === 'CONVERTING') {
       patchConvertingValues(state);
-    } else if (!state.showLicensesView && state.stage === 'RESULT') {
+    } else if (state.stage === 'RESULT') {
       patchResultValues(state);
     }
 
-    updateBottomBar(state);
-    updateSnackbar(state);
-    updateModals(state);
+    updateBannersAndBars(state);
+    updateDialogs(state);
+    if (stageChanged && state.showLicensesView) {
+      backBtn.focus();
+    }
   }
 
   render(controller.getState());

@@ -45,47 +45,50 @@ object WebpAnimMuxer {
         }
 
         val out = ByteArraySink(singleFrameWebp.size)
-        var offset = 12
+        val totalSize = singleFrameWebp.size.toLong()
+        var offset = 12L
         var hasImageChunk = false
         var hasAlpha = false
 
-        while (offset + 8 <= singleFrameWebp.size) {
-            val fourCc = readAscii(singleFrameWebp, offset, 4)
-            val chunkSize = readInt32Le(singleFrameWebp, offset + 4)
+        while (offset + 8L <= totalSize) {
+            val headerOffset = offset.toInt()
+            val fourCc = readAscii(singleFrameWebp, headerOffset, 4)
+            val chunkSize = readInt32Le(singleFrameWebp, headerOffset + 4)
             require(chunkSize >= 0) { "Negative RIFF chunk size in $fourCc" }
 
-            val payloadStart = offset + 8
-            val payloadEnd = payloadStart + chunkSize
-            require(payloadEnd <= singleFrameWebp.size) {
-                "Truncated RIFF chunk $fourCc: expected $payloadEnd <= ${singleFrameWebp.size}"
+            val payloadStart = offset + 8L
+            val payloadEnd = payloadStart + chunkSize.toLong()
+            require(payloadEnd <= totalSize) {
+                "Truncated RIFF chunk $fourCc: expected $payloadEnd <= $totalSize"
             }
+            val payloadOffset = payloadStart.toInt()
 
             when (fourCc) {
                 "VP8X" -> {
                     if (chunkSize >= 1) {
-                        val flags = singleFrameWebp[payloadStart].toInt() and 0xFF
+                        val flags = singleFrameWebp[payloadOffset].toInt() and 0xFF
                         if ((flags and 0x10) != 0) hasAlpha = true
                     }
                 }
 
                 "ALPH" -> {
                     hasAlpha = true
-                    writeRiffChunk(out, fourCc, singleFrameWebp, payloadStart, chunkSize)
+                    writeRiffChunk(out, fourCc, singleFrameWebp, payloadOffset, chunkSize)
                 }
 
                 "VP8 " -> {
                     hasImageChunk = true
-                    writeRiffChunk(out, fourCc, singleFrameWebp, payloadStart, chunkSize)
+                    writeRiffChunk(out, fourCc, singleFrameWebp, payloadOffset, chunkSize)
                 }
 
                 "VP8L" -> {
                     hasAlpha = true
                     hasImageChunk = true
-                    writeRiffChunk(out, fourCc, singleFrameWebp, payloadStart, chunkSize)
+                    writeRiffChunk(out, fourCc, singleFrameWebp, payloadOffset, chunkSize)
                 }
             }
 
-            val paddedSize = chunkSize + (chunkSize and 1)
+            val paddedSize = chunkSize.toLong() + (chunkSize.toLong() and 1L)
             offset = payloadStart + paddedSize
         }
 

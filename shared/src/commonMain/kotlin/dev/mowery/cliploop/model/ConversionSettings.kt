@@ -3,9 +3,9 @@
 package dev.mowery.cliploop.model
 
 /** Video codec choice for WebM output. */
-enum class WebmCodec(val mimeType: String) {
-    VP8(mimeType = "video/x-vnd.on2.vp8"),
-    VP9(mimeType = "video/x-vnd.on2.vp9"),
+enum class WebmCodec(val matroskaCodecId: String) {
+    VP8(matroskaCodecId = "V_VP8"),
+    VP9(matroskaCodecId = "V_VP9"),
 }
 
 /** User-configurable conversion parameters. */

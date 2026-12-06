@@ -5,6 +5,7 @@
 import './styles.css';
 import { registerSW } from 'virtual:pwa-register';
 import { detectBrowserCapabilities } from './media/capabilities';
+import { consumePendingSharedVideo } from './media/shareTarget';
 import { convertVideoInBrowser, inspectVideoFile } from './media/videoExtractor';
 import type { ConversionResult } from './types';
 import { AppController } from './ui/appController';
@@ -13,9 +14,7 @@ import { loadWasmCore } from './wasm/wasmBridge';
 import { EncoderWorkerClient } from './worker/encoderClient';
 
 function downloadConversionResult(result: ConversionResult): void {
-  const bytesCopy = new Uint8Array(result.bytes);
-  const blob = new Blob([bytesCopy], { type: result.mimeType });
-  const url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(result.blob);
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = result.fileName;
@@ -30,8 +29,7 @@ async function shareConversionResult(result: ConversionResult): Promise<boolean>
   if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') {
     return false;
   }
-  const bytesCopy = new Uint8Array(result.bytes);
-  const file = new File([bytesCopy], result.fileName, { type: result.mimeType });
+  const file = new File([result.blob], result.fileName, { type: result.mimeType });
   if (!navigator.canShare({ files: [file] })) {
     return false;
   }
@@ -48,7 +46,18 @@ async function bootstrap(): Promise<void> {
     throw new Error('Missing #app root element.');
   }
 
-  registerSW({ immediate: true });
+  let controllerRef: AppController | null = null;
+  let swUpdatePending = false;
+  const updateSW = registerSW({
+    immediate: true,
+    onNeedRefresh() {
+      if (controllerRef) {
+        controllerRef.setSwUpdateAvailable(true);
+      } else {
+        swUpdatePending = true;
+      }
+    },
+  });
 
   const [core, capabilities] = await Promise.all([loadWasmCore(), detectBrowserCapabilities()]);
   const workerClient = new EncoderWorkerClient();
@@ -75,13 +84,26 @@ async function bootstrap(): Promise<void> {
     shareResult: shareConversionResult,
     createObjectUrl: (blob) => URL.createObjectURL(blob),
     revokeObjectUrl: (url) => URL.revokeObjectURL(url),
+    applySwUpdate: () => {
+      void updateSW(true);
+    },
     initialOffline: !navigator.onLine,
   });
+  controllerRef = controller;
+  if (swUpdatePending) {
+    controller.setSwUpdateAvailable(true);
+  }
 
   window.addEventListener('online', () => controller.setOfflineStatus(false));
   window.addEventListener('offline', () => controller.setOfflineStatus(true));
+  window.addEventListener('pagehide', () => workerClient.dispose());
 
   mountClipLoopApp(root, controller);
+
+  const sharedFile = await consumePendingSharedVideo();
+  if (sharedFile) {
+    await controller.selectVideoFile(sharedFile);
+  }
 }
 
 void bootstrap().catch((error: unknown) => {

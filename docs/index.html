@@ -33,8 +33,8 @@
     a { color: #146c7e; }
     @media (prefers-color-scheme: dark) {
       a { color: #6ad0e4; }
-      .cta-primary { background: #146c7e; color: #fff; border-color: #6ad0e4; }
-      .cta-primary:hover, .cta-primary:focus-visible { background: #1b859a; }
+      .cta-primary { background: #0d5c6b; color: #fff; border-color: #6ad0e4; }
+      .cta-primary:hover, .cta-primary:focus-visible { background: #146c7e; border-color: #6ad0e4; }
     }
     .gallery-grid {
       display: grid;
@@ -114,7 +114,7 @@
     <h2>Highlights</h2>
     <ul>
       <li><strong>Offline Web PWA (<code>./app/</code>):</strong> Runs 100% locally in your browser using ClipLoop&apos;s Kotlin/Wasm (WasmGC) encoders + browser media APIs (Canvas &amp; WebCodecs) inside a Web Worker — zero uploads, zero cookies, and works offline once cached.</li>
-      <li><strong>Formats:</strong> Animated GIF (Median Cut + Floyd-Steinberg dithering), Animated WebP (lossy/lossless), and WebM (VP8/VP9).</li>
+      <li><strong>Formats:</strong> Animated GIF (Median Cut + Floyd-Steinberg dithering), Animated WebP (lossy &amp; lossless on Android; lossy on Web), and WebM (VP8/VP9).</li>
       <li><strong>Flexible input on Android &amp; Web:</strong> Pick videos inside the app or send them via the Android Share Menu (and Web Share Target when installed as a PWA).</li>
       <li><strong>Minimal Android permissions &amp; zero network access:</strong> No <code>INTERNET</code>, no media-library, and no storage permissions — no trackers, no analytics. Uses a foreground service during active conversions so switching apps won&apos;t interrupt encoding, with an optional progress notification button on Android 13+.</li>
     </ul>

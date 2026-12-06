@@ -12,7 +12,6 @@ import dev.mowery.cliploop.conversion.util.OutputSizeEstimator
 import dev.mowery.cliploop.conversion.webm.WebmAudioConfig
 import dev.mowery.cliploop.conversion.webm.WebmMuxer
 import dev.mowery.cliploop.conversion.webm.WebmMuxerConfig
-import dev.mowery.cliploop.conversion.webm.WebmVideoTrackCodec
 import dev.mowery.cliploop.conversion.webp.WebpAnimFrame
 import dev.mowery.cliploop.conversion.webp.WebpAnimMuxer
 import dev.mowery.cliploop.model.ConversionSettings
@@ -21,15 +20,12 @@ import dev.mowery.cliploop.model.VideoInfo
 import dev.mowery.cliploop.model.WebmCodec
 import kotlin.js.ExperimentalJsExport
 import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.JsAny
 import kotlin.js.JsExport
 import kotlin.math.roundToLong
-import org.khronos.webgl.Float64Array
-import org.khronos.webgl.Int32Array
-import org.khronos.webgl.Uint8Array
-import org.khronos.webgl.getUint8Element
-import org.khronos.webgl.setFloat64Element
-import org.khronos.webgl.setInt32Element
-import org.khronos.webgl.setUint8Element
+
+private const val MAX_GIF_SESSION_PIXELS = 67_108_864L // 64M pixels (256 MiB RGBA)
+private const val MAX_FINITE_DOUBLE_MS = 1_000_000_000_000_000.0
 
 private sealed interface ActiveSession
 
@@ -39,7 +35,6 @@ private class GifSession(
     val sink: ByteArraySink,
     val encoder: GifEncoder,
 ) : ActiveSession {
-    val rgbaBuffer = ByteArray(width * height * 4)
     val argbBuffer = IntArray(width * height)
 }
 
@@ -70,7 +65,7 @@ fun defaultSettingsJson(
     val settings =
         ConversionSettings.defaultsFor(
             format = format,
-            durationMs = durationMs.roundToLong().coerceAtLeast(0L),
+            durationMs = requireFiniteNonNegativeLong(durationMs, "durationMs"),
             hasAudio = hasAudio,
         )
     val maxDimJson = settings.maxDimensionPx?.toString() ?: "null"
@@ -111,7 +106,7 @@ fun estimateOutputJson(
     val info =
         VideoInfo(
             displayName = "clip",
-            durationMs = durationMs.roundToLong().coerceAtLeast(0L),
+            durationMs = requireFiniteNonNegativeLong(durationMs, "durationMs"),
             width = width,
             height = height,
             hasAudio = hasAudio,
@@ -123,8 +118,8 @@ fun estimateOutputJson(
             maxDimensionPx = if (maxDimensionPx <= 0) null else maxDimensionPx,
             quality = quality,
             loopCount = 0,
-            startMs = startMs.roundToLong().coerceAtLeast(0L),
-            endMs = endMs.roundToLong().coerceAtLeast(0L),
+            startMs = requireFiniteNonNegativeLong(startMs, "startMs"),
+            endMs = requireFiniteNonNegativeLong(endMs, "endMs"),
             dither = dither,
             losslessWebp = losslessWebp,
             webmCodec = parseWebmCodec(webmCodec),
@@ -148,36 +143,31 @@ fun computeSampleTimestampsUs(
     startMs: Double,
     endMs: Double,
     fps: Int,
-): Float64Array {
+): JsAny {
     val stamps =
         GeometryUtils.computeSampleTimestampsUs(
-            startMs = startMs.roundToLong().coerceAtLeast(0L),
-            endMs = endMs.roundToLong().coerceAtLeast(0L),
+            startMs = requireFiniteNonNegativeLong(startMs, "startMs"),
+            endMs = requireFiniteNonNegativeLong(endMs, "endMs"),
             fps = fps,
         )
-    val result = Float64Array(stamps.size)
-    for (i in stamps.indices) {
-        setFloat64Element(result, i, stamps[i].toDouble())
-    }
-    return result
+    return longListToJsFloat64Array(stamps)
 }
 
 @JsExport
 fun computeGifFrameDelaysMs(
     durationMs: Double,
     frameCount: Int,
-): Int32Array {
+): JsAny {
     val delays =
         GeometryUtils.computeGifFrameDelaysMs(
-            durationMs = durationMs.roundToLong().coerceAtLeast(0L),
+            durationMs = requireFiniteNonNegativeLong(durationMs, "durationMs"),
             frameCount = frameCount,
         )
-    val result = Int32Array(delays.size)
-    for (i in delays.indices) {
-        setInt32Element(result, i, delays[i])
-    }
-    return result
+    return intArrayToJsInt32Array(delays)
 }
+
+@JsExport
+fun computeWebpFrameDurationMs(fps: Int): Int = GeometryUtils.computeWebpFrameDurationMs(fps)
 
 @JsExport
 fun estimateWebmBitrateBps(
@@ -193,6 +183,13 @@ fun beginGifSession(
     height: Int,
     loopCount: Int,
 ): Int {
+    require(width in 1..65535 && height in 1..65535) {
+        "Invalid GIF canvas dimensions: ${width}x$height"
+    }
+    val pixelCount = width.toLong() * height.toLong()
+    require(pixelCount <= MAX_GIF_SESSION_PIXELS) {
+        "GIF pixel count exceeds safe limit ($MAX_GIF_SESSION_PIXELS): $pixelCount"
+    }
     val sink = ByteArraySink(64 * 1024)
     val encoder = GifEncoder(sink, width, height, loopCount)
     val id = nextHandleId++
@@ -203,16 +200,12 @@ fun beginGifSession(
 @JsExport
 fun addGifFrameRgba(
     sessionId: Int,
-    rgba: Uint8Array,
+    rgba: JsAny,
     delayMs: Int,
     dither: Boolean,
 ) {
     val session = requireSession<GifSession>(sessionId)
-    require(rgba.length >= session.rgbaBuffer.size) {
-        "RGBA length ${rgba.length} < expected ${session.rgbaBuffer.size}"
-    }
-    copyIntoByteArray(rgba, session.rgbaBuffer)
-    GifEncoder.rgbaToArgb(session.rgbaBuffer, session.argbBuffer)
+    copyJsRgbaToArgb(rgba, session.argbBuffer)
     session.encoder.addFrame(
         argb = session.argbBuffer,
         width = session.width,
@@ -223,10 +216,10 @@ fun addGifFrameRgba(
 }
 
 @JsExport
-fun finishGifSession(sessionId: Int): Uint8Array {
+fun finishGifSession(sessionId: Int): JsAny {
     val session = removeSession<GifSession>(sessionId)
     session.encoder.finish()
-    return toUint8Array(session.sink.toByteArray())
+    return byteArraySinkToJsUint8Array(session.sink)
 }
 
 @JsExport
@@ -235,7 +228,9 @@ fun beginWebpSession(
     height: Int,
     loopCount: Int,
 ): Int {
-    require(width > 0 && height > 0) { "Invalid WebP dimensions: ${width}x$height" }
+    require(width in 1..16_777_216 && height in 1..16_777_216) {
+        "Invalid WebP dimensions: ${width}x$height"
+    }
     require(loopCount >= 0) { "loopCount must be >= 0: $loopCount" }
     val id = nextHandleId++
     activeSessions[id] = WebpSession(width, height, loopCount)
@@ -245,16 +240,17 @@ fun beginWebpSession(
 @JsExport
 fun addWebpFrame(
     sessionId: Int,
-    singleFrameWebp: Uint8Array,
+    singleFrameWebp: JsAny,
     durationMs: Int,
 ) {
     val session = requireSession<WebpSession>(sessionId)
-    val extracted = WebpAnimMuxer.extractFrameBitstream(toByteArray(singleFrameWebp))
+    val extracted =
+        WebpAnimMuxer.extractFrameBitstream(copyJsUint8ArrayToByteArray(singleFrameWebp))
     session.frames.add(WebpAnimFrame(bitstream = extracted, durationMs = durationMs))
 }
 
 @JsExport
-fun finishWebpSession(sessionId: Int): Uint8Array {
+fun finishWebpSession(sessionId: Int): JsAny {
     val session = removeSession<WebpSession>(sessionId)
     val out = ByteArraySink(64 * 1024)
     WebpAnimMuxer.mux(
@@ -264,7 +260,7 @@ fun finishWebpSession(sessionId: Int): Uint8Array {
         frames = session.frames,
         output = out,
     )
-    return toUint8Array(out.toByteArray())
+    return byteArraySinkToJsUint8Array(out)
 }
 
 @JsExport
@@ -275,7 +271,7 @@ fun beginWebmSession(
     hasAudio: Boolean,
     audioSampleRate: Int,
     audioChannels: Int,
-    audioCodecPrivate: Uint8Array?,
+    audioCodecPrivate: JsAny?,
 ): Int {
     val sink = ByteArraySink(64 * 1024)
     val audio =
@@ -283,7 +279,7 @@ fun beginWebmSession(
             WebmAudioConfig(
                 sampleRate = audioSampleRate,
                 channels = audioChannels,
-                codecPrivate = audioCodecPrivate?.let(::toByteArray),
+                codecPrivate = audioCodecPrivate?.let(::copyJsUint8ArrayToByteArray),
             )
         } else {
             null
@@ -292,7 +288,7 @@ fun beginWebmSession(
         WebmMuxerConfig(
             width = width,
             height = height,
-            videoCodec = parseWebmTrackCodec(videoCodec),
+            videoCodec = parseWebmCodec(videoCodec),
             audioConfig = audio,
         )
     val muxer = WebmMuxer(sink, config)
@@ -304,14 +300,14 @@ fun beginWebmSession(
 @JsExport
 fun addWebmVideoChunk(
     sessionId: Int,
-    data: Uint8Array,
+    data: JsAny,
     timestampUs: Double,
     isKeyframe: Boolean,
 ) {
     val session = requireSession<WebmSession>(sessionId)
     session.muxer.addVideoChunk(
-        data = toByteArray(data),
-        timestampUs = timestampUs.roundToLong().coerceAtLeast(0L),
+        data = copyJsUint8ArrayToByteArray(data),
+        timestampUs = requireFiniteNonNegativeLong(timestampUs, "timestampUs"),
         isKeyframe = isKeyframe,
     )
 }
@@ -319,21 +315,21 @@ fun addWebmVideoChunk(
 @JsExport
 fun addWebmAudioChunk(
     sessionId: Int,
-    data: Uint8Array,
+    data: JsAny,
     timestampUs: Double,
 ) {
     val session = requireSession<WebmSession>(sessionId)
     session.muxer.addAudioChunk(
-        data = toByteArray(data),
-        timestampUs = timestampUs.roundToLong().coerceAtLeast(0L),
+        data = copyJsUint8ArrayToByteArray(data),
+        timestampUs = requireFiniteNonNegativeLong(timestampUs, "timestampUs"),
     )
 }
 
 @JsExport
-fun finishWebmSession(sessionId: Int): Uint8Array {
+fun finishWebmSession(sessionId: Int): JsAny {
     val session = removeSession<WebmSession>(sessionId)
     session.muxer.finish()
-    return toUint8Array(session.sink.toByteArray())
+    return byteArraySinkToJsUint8Array(session.sink)
 }
 
 @JsExport
@@ -360,7 +356,7 @@ fun updateEta(
         tracker.update(
             currentFrame = currentFrame,
             totalFrames = totalFrames,
-            elapsedRealtimeMs = nowMs.roundToLong(),
+            elapsedRealtimeMs = requireFiniteLong(nowMs, "nowMs"),
         )
     return remaining?.toDouble() ?: -1.0
 }
@@ -376,9 +372,9 @@ private inline fun <reified T : ActiveSession> requireSession(sessionId: Int): T
 }
 
 private inline fun <reified T : ActiveSession> removeSession(sessionId: Int): T {
-    val session =
-        requireNotNull(activeSessions.remove(sessionId)) { "Unknown session id: $sessionId" }
-    return requireNotNull(session as? T) { "Session $sessionId has unexpected type" }
+    val session = requireSession<T>(sessionId)
+    activeSessions.remove(sessionId)
+    return session
 }
 
 private fun parseOutputFormat(name: String): OutputFormat =
@@ -389,26 +385,22 @@ private fun parseWebmCodec(name: String): WebmCodec =
     WebmCodec.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
         ?: throw IllegalArgumentException("Unsupported WebmCodec: $name")
 
-private fun parseWebmTrackCodec(name: String): WebmVideoTrackCodec =
-    WebmVideoTrackCodec.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
-        ?: throw IllegalArgumentException("Unsupported WebM track codec: $name")
-
-private fun copyIntoByteArray(
-    src: Uint8Array,
-    dst: ByteArray,
-) {
-    for (i in dst.indices) {
-        dst[i] = getUint8Element(src, i).toByte()
+private fun requireFiniteNonNegativeLong(
+    value: Double,
+    name: String,
+): Long {
+    require(value.isFinite() && value >= 0.0 && value <= MAX_FINITE_DOUBLE_MS) {
+        "$name must be a finite non-negative number within range: $value"
     }
+    return value.roundToLong()
 }
 
-private fun toByteArray(src: Uint8Array): ByteArray =
-    ByteArray(src.length) { i -> getUint8Element(src, i).toByte() }
-
-private fun toUint8Array(src: ByteArray): Uint8Array {
-    val dst = Uint8Array(src.size)
-    for (i in src.indices) {
-        setUint8Element(dst, i, src[i].toInt() and 0xFF)
+private fun requireFiniteLong(
+    value: Double,
+    name: String,
+): Long {
+    require(value.isFinite() && value >= -MAX_FINITE_DOUBLE_MS && value <= MAX_FINITE_DOUBLE_MS) {
+        "$name must be a finite number within range: $value"
     }
-    return dst
+    return value.roundToLong()
 }

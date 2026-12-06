@@ -4,15 +4,41 @@ package dev.mowery.cliploop.conversion.gif
 
 import dev.mowery.cliploop.conversion.io.asByteSink
 import dev.mowery.cliploop.conversion.util.GeometryUtils
+import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 import javax.imageio.metadata.IIOMetadataNode
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class GifEncoderJvmTest {
+
+    private fun assertRgbSamplesClose(
+        expectedPixels: IntArray,
+        decoded: BufferedImage,
+        width: Int,
+        maxChannelDiff: Int,
+    ) {
+        for ((px, py) in listOf(0 to 0, 12 to 8, 30 to 20, 47 to 35)) {
+            val exp = expectedPixels[py * width + px]
+            val act = decoded.getRGB(px, py)
+            assertTrue(
+                abs(((exp ushr 16) and 0xFF) - ((act ushr 16) and 0xFF)) <= maxChannelDiff,
+                "Red mismatch at ($px,$py)",
+            )
+            assertTrue(
+                abs(((exp ushr 8) and 0xFF) - ((act ushr 8) and 0xFF)) <= maxChannelDiff,
+                "Green mismatch at ($px,$py)",
+            )
+            assertTrue(
+                abs((exp and 0xFF) - (act and 0xFF)) <= maxChannelDiff,
+                "Blue mismatch at ($px,$py)",
+            )
+        }
+    }
 
     @Test
     fun gifEncoder_producesValidMultiFrameGifDecodableByImageIO() {
@@ -20,15 +46,11 @@ class GifEncoderJvmTest {
         val height = 36
         val frame1 =
             IntArray(width * height) { i ->
-                val x = i % width
-                val y = i / width
-                (0xFF shl 24) or ((x * 5) shl 16) or ((y * 7) shl 8) or 0x40
+                (0xFF shl 24) or (((i % width) * 5) shl 16) or (((i / width) * 7) shl 8) or 0x40
             }
         val frame2 =
             IntArray(width * height) { i ->
-                val x = i % width
-                val y = i / width
-                (0xFF shl 24) or (0x20 shl 16) or ((x * 5) shl 8) or (y * 7)
+                (0xFF shl 24) or (0x20 shl 16) or (((i % width) * 5) shl 8) or ((i / width) * 7)
             }
         val frame3 = IntArray(width * height) { 0xFF10A0F0.toInt() }
 
@@ -39,25 +61,21 @@ class GifEncoderJvmTest {
         encoder.addFrame(frame3, width, height, delayMs = 120, dither = false)
         encoder.finish()
 
-        val bytes = out.toByteArray()
         val readers = ImageIO.getImageReadersByFormatName("gif")
         assertTrue(readers.hasNext())
         val reader = readers.next()
         try {
-            ImageIO.createImageInputStream(ByteArrayInputStream(bytes)).use { stream ->
+            ImageIO.createImageInputStream(ByteArrayInputStream(out.toByteArray())).use { stream ->
                 reader.input = stream
                 assertEquals(3, reader.getNumImages(true))
-
                 val img0 = reader.read(0)
                 val img1 = reader.read(1)
                 val img2 = reader.read(2)
                 assertEquals(width, img0.width)
                 assertEquals(height, img0.height)
-                assertEquals(width, img1.width)
-                assertEquals(width, img2.width)
-
-                val centerRgb = img2.getRGB(width / 2, height / 2) and 0x00FFFFFF
-                assertEquals(0x10A0F0, centerRgb)
+                assertRgbSamplesClose(frame1, img0, width, maxChannelDiff = 32)
+                assertRgbSamplesClose(frame2, img1, width, maxChannelDiff = 24)
+                assertEquals(0x10A0F0, img2.getRGB(width / 2, height / 2) and 0x00FFFFFF)
             }
         } finally {
             reader.dispose()

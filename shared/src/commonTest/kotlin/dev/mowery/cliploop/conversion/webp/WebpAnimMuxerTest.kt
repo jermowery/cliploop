@@ -125,4 +125,18 @@ class WebpAnimMuxerTest {
             WebpAnimMuxer.extractFrameBitstream("NOT_A_WEBP_FILE_AT_ALL".encodeToByteArray())
         }
     }
+
+    @Test
+    fun extractFrameBitstream_rejectsIntMaxValueChunkSizeWithoutOverflow() {
+        val crafted = ByteArraySink(20)
+        crafted.writeAscii("RIFF")
+        crafted.writeInt32Le(12)
+        crafted.writeAscii("WEBP")
+        crafted.writeAscii("VP8 ")
+        crafted.writeInt32Le(Int.MAX_VALUE)
+
+        assertFailsWith<IllegalArgumentException> {
+            WebpAnimMuxer.extractFrameBitstream(crafted.toByteArray())
+        }
+    }
 }

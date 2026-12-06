@@ -8,8 +8,44 @@ export interface CapabilityProbes {
   probeWebCodecsAudio?: (codec: string) => Promise<boolean>;
 }
 
+const VP9_LEVELS: ReadonlyArray<{
+  code: string;
+  maxPixels: number;
+  maxPixelsPerSec: number;
+}> = [
+  { code: '20', maxPixels: 122_880, maxPixelsPerSec: 2_764_800 },
+  { code: '30', maxPixels: 552_960, maxPixelsPerSec: 12_441_600 },
+  { code: '31', maxPixels: 983_040, maxPixelsPerSec: 24_576_000 },
+  { code: '40', maxPixels: 2_228_224, maxPixelsPerSec: 62_914_560 },
+  { code: '41', maxPixels: 2_228_224, maxPixelsPerSec: 125_829_120 },
+  { code: '50', maxPixels: 8_912_896, maxPixelsPerSec: 251_658_240 },
+  { code: '51', maxPixels: Number.MAX_SAFE_INTEGER, maxPixelsPerSec: Number.MAX_SAFE_INTEGER },
+];
+
+export function selectVp9CodecString(width: number, height: number, fps: number): string {
+  const pixels = Math.max(1, width) * Math.max(1, height);
+  const pixelsPerSec = pixels * Math.max(1, fps);
+  const match =
+    VP9_LEVELS.find(
+      (level) => pixels <= level.maxPixels && pixelsPerSec <= level.maxPixelsPerSec,
+    ) ?? VP9_LEVELS[VP9_LEVELS.length - 1]!;
+  return `vp09.00.${match.code}.08`;
+}
+
 async function defaultProbeWebpEncode(): Promise<boolean> {
   try {
+    if (typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return false;
+      ctx.fillRect(0, 0, 1, 1);
+      const blob = await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob((result) => resolve(result), 'image/webp', 0.8);
+      });
+      return blob !== null && blob.type === 'image/webp';
+    }
     if (typeof OffscreenCanvas !== 'undefined') {
       const canvas = new OffscreenCanvas(1, 1);
       const ctx = canvas.getContext('2d');
@@ -17,15 +53,6 @@ async function defaultProbeWebpEncode(): Promise<boolean> {
       ctx.fillRect(0, 0, 1, 1);
       const blob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.8 });
       return blob.type === 'image/webp';
-    }
-    if (typeof document !== 'undefined') {
-      const canvas = document.createElement('canvas');
-      canvas.width = 1;
-      canvas.height = 1;
-      const blob = await new Promise<Blob | null>((resolve) => {
-        canvas.toBlob((result) => resolve(result), 'image/webp', 0.8);
-      });
-      return blob !== null && blob.type === 'image/webp';
     }
     return false;
   } catch {
@@ -79,18 +106,16 @@ export async function detectBrowserCapabilities(
     await Promise.all([
       probeWebp(),
       probeVideo('vp8'),
-      probeVideo('vp09.00.10.08'),
+      probeVideo(selectVp9CodecString(1280, 720, 30)),
       probeAudio('opus'),
     ]);
 
-  const webCodecsSupported = webmVp8Supported || webmVp9Supported;
   return {
     webpEncodeSupported,
     webmVp8Supported,
     webmVp9Supported,
     opusAudioSupported,
-    webmSupported: webCodecsSupported,
-    webCodecsSupported,
+    webmSupported: webmVp8Supported || webmVp9Supported,
   };
 }
 
@@ -98,18 +123,25 @@ export function isFormatSupported(
   format: OutputFormat,
   capabilities: BrowserCapabilities,
 ): boolean {
-  switch (format) {
-    case 'GIF':
-      return true;
-    case 'WEBP':
-      return capabilities.webpEncodeSupported;
-    case 'WEBM':
-      return capabilities.webmSupported;
-  }
+  if (format === 'GIF') return true;
+  if (format === 'WEBP') return capabilities.webpEncodeSupported;
+  return capabilities.webmSupported;
 }
 
 export function isWebmCodecSupported(codec: WebmCodec, capabilities: BrowserCapabilities): boolean {
   return codec === 'VP9' ? capabilities.webmVp9Supported : capabilities.webmVp8Supported;
+}
+
+export function resolveSupportedWebmCodec(
+  preferred: WebmCodec,
+  capabilities: BrowserCapabilities,
+): WebmCodec {
+  if (isWebmCodecSupported(preferred, capabilities)) {
+    return preferred;
+  }
+  if (capabilities.webmVp8Supported) return 'VP8';
+  if (capabilities.webmVp9Supported) return 'VP9';
+  return preferred;
 }
 
 export function getFormatCapabilityNote(

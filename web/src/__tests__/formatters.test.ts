@@ -7,18 +7,13 @@ import {
   formatDuration,
   formatFrameCount,
   formatRemainingTime,
-  formatSpokenDuration,
 } from '../ui/formatters';
 
 describe('formatters', () => {
-  it('formats durations with tenths and spoken labels', () => {
+  it('formats durations with tenths', () => {
     expect(formatDuration(0)).toBe('0:00.0');
     expect(formatDuration(3_500)).toBe('0:03.5');
     expect(formatDuration(72_400)).toBe('1:12.4');
-
-    expect(formatSpokenDuration(3_500)).toBe('3.5 seconds');
-    expect(formatSpokenDuration(63_500)).toBe('1 minute 3.5 seconds');
-    expect(formatSpokenDuration(125_000)).toBe('2 minutes 5.0 seconds');
   });
 
   it('formats remaining ETA strings matching Android thresholds', () => {
@@ -37,10 +32,11 @@ describe('formatters', () => {
     expect(formatFrameCount(36)).toBe('36 frames');
   });
 
-  it('builds sanitized output filenames per target format', () => {
+  it('builds sanitized output filenames stripping directories and illegal characters', () => {
     expect(buildOutputFileName('holiday-clip.mp4', 'GIF')).toBe('holiday-clip.gif');
     expect(buildOutputFileName('holiday-clip.mov', 'WEBP')).toBe('holiday-clip.webp');
     expect(buildOutputFileName('holiday-clip.mkv', 'WEBM')).toBe('holiday-clip.webm');
+    expect(buildOutputFileName('../../dir/clip:1?.mp4', 'GIF')).toBe('clip_1_.gif');
     expect(buildOutputFileName('   ', 'GIF')).toBe('video.gif');
   });
 });

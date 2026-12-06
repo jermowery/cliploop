@@ -9,6 +9,9 @@ import kotlin.math.roundToLong
 /** Pure geometry, sampling, and bitrate calculations for video conversions. */
 object GeometryUtils {
 
+    private const val MAX_TIMESTAMP_MS = Long.MAX_VALUE / 1_000L
+    private const val MAX_SAMPLE_FRAMES = 1_000_000L
+
     /** Returns `(width, height)` after applying [rotationDegrees] (90/270 swaps axes). */
     fun effectiveDimensions(
         width: Int,
@@ -72,13 +75,19 @@ object GeometryUtils {
         require(fps > 0) { "fps must be positive: $fps" }
         val safeStartMs = startMs.coerceAtLeast(0L)
         val safeEndMs = endMs.coerceAtLeast(safeStartMs)
+        require(safeEndMs <= MAX_TIMESTAMP_MS) { "Timestamp exceeds safe range: $safeEndMs ms" }
         val durationMs = safeEndMs - safeStartMs
         if (durationMs <= 0L) {
             return listOf(safeStartMs * 1_000L)
         }
 
         val stepUs = 1_000_000.0 / fps.toDouble()
-        val frameCount = max(1, ((durationMs * fps) / 1000.0).roundToInt())
+        val rawFrameCount =
+            ((durationMs.toDouble() * fps.toDouble()) / 1000.0).roundToLong().coerceAtLeast(1L)
+        require(rawFrameCount <= MAX_SAMPLE_FRAMES) {
+            "Sample frame count exceeds limit ($MAX_SAMPLE_FRAMES): $rawFrameCount"
+        }
+        val frameCount = rawFrameCount.toInt()
         val startUs = safeStartMs * 1_000L
         val endUs = safeEndMs * 1_000L
 
@@ -107,6 +116,14 @@ object GeometryUtils {
             emittedCs += delayCs
             delayCs * 10
         }
+    }
+
+    /**
+     * Returns the single-frame WebP display duration in milliseconds for [fps] (clamped >= 16 ms).
+     */
+    fun computeWebpFrameDurationMs(fps: Int): Int {
+        require(fps > 0) { "fps must be positive: $fps" }
+        return (1000.0 / fps.toDouble()).roundToInt().coerceAtLeast(16)
     }
 
     /**

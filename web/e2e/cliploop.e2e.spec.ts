@@ -13,20 +13,37 @@ async function maybeCaptureScreenshot(page: Page, fileName: string): Promise<voi
 
 async function createSyntheticVideoBuffer(
   page: Page,
-  options: { width: number; height: number; durationMs: number },
+  options: { width: number; height: number; durationMs: number; withAudio?: boolean },
 ): Promise<Buffer> {
-  const bytes = await page.evaluate(async ({ width, height, durationMs }) => {
+  const bytes = await page.evaluate(async ({ width, height, durationMs, withAudio }) => {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('2D context unavailable');
 
-    const stream = canvas.captureStream(15);
-    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
-      ? 'video/webm;codecs=vp8'
-      : 'video/webm';
-    const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 1_200_000 });
+    const canvasStream = canvas.captureStream(15);
+    const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+
+    let audioCtx: AudioContext | null = null;
+    let osc: OscillatorNode | null = null;
+    if (withAudio) {
+      audioCtx = new AudioContext();
+      const dest = audioCtx.createMediaStreamDestination();
+      osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      gain.gain.value = 0.08;
+      osc.frequency.value = 440;
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start();
+      tracks.push(...dest.stream.getAudioTracks());
+    }
+
+    const combinedStream = new MediaStream(tracks);
+    const preferredMime = withAudio ? 'video/webm;codecs=vp8,opus' : 'video/webm;codecs=vp8';
+    const mimeType = MediaRecorder.isTypeSupported(preferredMime) ? preferredMime : 'video/webm';
+    const recorder = new MediaRecorder(combinedStream, { mimeType, videoBitsPerSecond: 1_200_000 });
     const chunks: BlobPart[] = [];
     recorder.ondataavailable = (event) => {
       if (event.data.size > 0) chunks.push(event.data);
@@ -59,7 +76,9 @@ async function createSyntheticVideoBuffer(
 
     recorder.stop();
     await stopped;
-    stream.getTracks().forEach((track) => track.stop());
+    tracks.forEach((track) => track.stop());
+    if (osc) osc.stop();
+    if (audioCtx) await audioCtx.close();
 
     const blob = new Blob(chunks, { type: mimeType });
     return Array.from(new Uint8Array(await blob.arrayBuffer()));
@@ -70,7 +89,11 @@ async function createSyntheticVideoBuffer(
 
 async function uploadSyntheticVideo(
   page: Page,
-  options = { width: 800, height: 600, durationMs: 1_100 },
+  options: { width: number; height: number; durationMs: number; withAudio?: boolean } = {
+    width: 800,
+    height: 600,
+    durationMs: 1_100,
+  },
 ): Promise<void> {
   const buffer = await createSyntheticVideoBuffer(page, options);
   await page.getByTestId('video_file_input').setInputFiles({
@@ -81,10 +104,43 @@ async function uploadSyntheticVideo(
   await expect(page.getByTestId('convert_button')).toBeVisible({ timeout: 15_000 });
 }
 
+async function readDownloadBytes(download: { path: () => Promise<string> }): Promise<Buffer> {
+  const filePath = await download.path();
+  return readFile(filePath);
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function countByteOccurrences(haystack: Buffer, needle: Buffer): number {
+  let count = 0;
+  let offset = 0;
+  while (true) {
+    const idx = haystack.indexOf(needle, offset);
+    if (idx === -1) break;
+    count++;
+    offset = idx + needle.length;
+  }
+  return count;
+}
+
 test.describe('ClipLoop PWA E2E', () => {
+  const pageErrors: string[] = [];
+
+  test.beforeEach(({ page }) => {
+    pageErrors.length = 0;
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.message || String(err));
+    });
+  });
+
+  test.afterEach(() => {
+    expect(pageErrors).toEqual([]);
+  });
   test('editor_loadsVideoUpdatesEstimateAndShowsPlaybackWarning', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' });
-    await page.goto('/');
+    await page.goto('./');
     await expect(page.getByRole('heading', { name: 'Convert Videos Offline' })).toBeVisible();
     await maybeCaptureScreenshot(page, 'home-light.png');
 
@@ -106,7 +162,7 @@ test.describe('ClipLoop PWA E2E', () => {
 
   test('convertToGif_producesValidGif89aDownloadAndAnimatedPreview', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' });
-    await page.goto('/');
+    await page.goto('./');
     await uploadSyntheticVideo(page, { width: 640, height: 480, durationMs: 900 });
 
     await page.getByTestId('convert_button').click();
@@ -114,10 +170,17 @@ test.describe('ClipLoop PWA E2E', () => {
 
     const img = page.getByTestId('result_image_preview');
     await expect(img).toBeVisible();
-    await page.waitForFunction(() => {
+    const dims = await page.evaluate(async () => {
       const el = document.querySelector<HTMLImageElement>('[data-testid="result_image_preview"]');
-      return Boolean(el && el.complete && el.naturalWidth > 0);
+      if (!el) return null;
+      if (!el.complete) {
+        await new Promise<void>((resolve) => {
+          el.addEventListener('load', () => resolve(), { once: true });
+        });
+      }
+      return { width: el.naturalWidth, height: el.naturalHeight };
     });
+    expect(dims).toEqual({ width: 480, height: 360 });
 
     await maybeCaptureScreenshot(page, 'result-light.png');
 
@@ -126,52 +189,67 @@ test.describe('ClipLoop PWA E2E', () => {
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toBe('synthetic-clip.gif');
 
-    const filePath = await download.path();
-    expect(filePath).toBeTruthy();
-    const downloadedBytes = await readFile(filePath!);
+    const downloadedBytes = await readDownloadBytes(download);
     expect(downloadedBytes.subarray(0, 6).toString('ascii')).toBe('GIF89a');
+    expect(downloadedBytes.includes(Buffer.from('NETSCAPE2.0'))).toBe(true);
+    // Graphic Control Extension (0x21 0xF9 0x04) precedes each GIF frame.
+    expect(countByteOccurrences(downloadedBytes, Buffer.from([0x21, 0xf9, 0x04]))).toBeGreaterThan(
+      1,
+    );
     expect(downloadedBytes[downloadedBytes.length - 1]).toBe(0x3b);
   });
 
   test('convertToWebp_producesValidAnimatedWebpDownloadAndPreview', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('./');
     await uploadSyntheticVideo(page, { width: 640, height: 480, durationMs: 900 });
 
     await page.getByTestId('format_WEBP').click();
     await expect(page.getByTestId('resolution_readout')).toHaveText('640×480');
     await expect(page.getByTestId('fps_readout')).toHaveText('15 fps');
+    await expect(page.getByTestId('lossless_webp_switch')).toHaveCount(0);
 
     await page.getByTestId('convert_button').click();
     await expect(page.getByRole('heading', { name: 'WebP Ready' })).toBeVisible({
       timeout: 30_000,
     });
 
-    await page.waitForFunction(() => {
+    const dims = await page.evaluate(async () => {
       const el = document.querySelector<HTMLImageElement>('[data-testid="result_image_preview"]');
-      return Boolean(el && el.complete && el.naturalWidth > 0);
+      if (!el) return null;
+      if (!el.complete) {
+        await new Promise<void>((resolve) => {
+          el.addEventListener('load', () => resolve(), { once: true });
+        });
+      }
+      return { width: el.naturalWidth, height: el.naturalHeight };
     });
+    expect(dims).toEqual({ width: 640, height: 480 });
 
     const downloadPromise = page.waitForEvent('download');
     await page.getByTestId('save_button').click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toBe('synthetic-clip.webp');
 
-    const filePath = await download.path();
-    expect(filePath).toBeTruthy();
-    const downloadedBytes = await readFile(filePath!);
+    const downloadedBytes = await readDownloadBytes(download);
     expect(downloadedBytes.subarray(0, 4).toString('ascii')).toBe('RIFF');
     expect(downloadedBytes.subarray(8, 12).toString('ascii')).toBe('WEBP');
     expect(downloadedBytes.includes(Buffer.from('ANIM'))).toBe(true);
-    expect(downloadedBytes.includes(Buffer.from('ANMF'))).toBe(true);
+    expect(countByteOccurrences(downloadedBytes, Buffer.from('ANMF'))).toBeGreaterThan(1);
   });
 
-  test('convertToWebm_producesValidWebmDownloadAndPlayableVideoPreview', async ({ page }) => {
-    await page.goto('/');
-    await uploadSyntheticVideo(page, { width: 640, height: 480, durationMs: 900 });
+  test('convertToWebmWithAudio_producesFiniteDurationPlayableVideoAndAudio', async ({ page }) => {
+    await page.goto('./');
+    await uploadSyntheticVideo(page, {
+      width: 640,
+      height: 480,
+      durationMs: 1_000,
+      withAudio: true,
+    });
 
     await page.getByTestId('format_WEBM').click();
     await expect(page.getByTestId('resolution_readout')).toHaveText('640×480');
     await expect(page.getByTestId('fps_readout')).toHaveText('24 fps');
+    await expect(page.getByTestId('include_audio_switch')).toBeChecked();
 
     await page.getByTestId('convert_button').click();
     await expect(page.getByRole('heading', { name: 'WebM Ready' })).toBeVisible({
@@ -180,70 +258,153 @@ test.describe('ClipLoop PWA E2E', () => {
 
     const videoEl = page.getByTestId('result_video_preview');
     await expect(videoEl).toBeVisible();
-    await page.waitForFunction(() => {
+    const videoMeta = await page.evaluate(async () => {
       const el = document.querySelector<HTMLVideoElement>('[data-testid="result_video_preview"]');
-      return Boolean(el && el.readyState >= 1 && el.videoWidth > 0);
+      if (!el) return null;
+      if (el.readyState < 1) {
+        await new Promise<void>((resolve) => {
+          el.addEventListener('loadedmetadata', () => resolve(), { once: true });
+        });
+      }
+      return {
+        width: el.videoWidth,
+        height: el.videoHeight,
+        finiteDuration: Number.isFinite(el.duration),
+        duration: el.duration,
+      };
     });
+    expect(videoMeta).not.toBeNull();
+    expect(videoMeta?.width).toBe(640);
+    expect(videoMeta?.height).toBe(480);
+    expect(videoMeta?.finiteDuration).toBe(true);
+    expect(videoMeta?.duration ?? 0).toBeGreaterThan(0.3);
 
     const downloadPromise = page.waitForEvent('download');
     await page.getByTestId('save_button').click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toBe('synthetic-clip.webm');
 
-    const filePath = await download.path();
-    expect(filePath).toBeTruthy();
-    const downloadedBytes = await readFile(filePath!);
+    const downloadedBytes = await readDownloadBytes(download);
     expect(Array.from(downloadedBytes.subarray(0, 4))).toEqual([0x1a, 0x45, 0xdf, 0xa3]);
     expect(downloadedBytes.includes(Buffer.from('webm'))).toBe(true);
+    expect(downloadedBytes.includes(Buffer.from('V_VP8'))).toBe(true);
+    expect(downloadedBytes.includes(Buffer.from('A_OPUS'))).toBe(true);
   });
 
-  test('pwa_declaresAndroidPlayStoreRelatedAppAndConvertsOffline', async ({ page, context }) => {
-    await page.goto('/');
+  test('convertCancel_abortsMidConversionAndReturnsToEditor', async ({ page }) => {
+    await page.goto('./');
+    await uploadSyntheticVideo(page, { width: 800, height: 600, durationMs: 1_800 });
 
-    // Wait for Service Worker to activate and precache static assets.
+    await page.getByTestId('preset_720').click();
+    await page.getByTestId('fps_slider').fill('30');
+    await page.getByTestId('fps_slider').dispatchEvent('input');
+
+    await page.getByTestId('convert_button').click();
+    await expect(page.getByTestId('cancel_button')).toBeVisible();
+
+    await page.getByTestId('cancel_button').click();
+    await expect(page.getByTestId('discard_confirmation_dialog')).toHaveAttribute('open', '');
+    await page.getByTestId('confirm_discard_button').click();
+
+    await expect(page.getByTestId('convert_button')).toBeVisible();
+    await expect(page.getByTestId('snackbar')).toHaveText(/Conversion cancelled/);
+  });
+
+  test('pwa_shareTargetPostLicenseRoutesAndOfflineConversion', async ({ page, context }) => {
+    await page.goto('./');
+
+    // Wait for Service Worker to activate and verify zero duplicate precache entries.
+    const swResponse = await page.request.get('./sw.js');
+    expect(swResponse.ok()).toBe(true);
+    const swBody = await swResponse.text();
+    const precacheUrls = Array.from(swBody.matchAll(/"url":"([^"]+)"/g), (match) => match[1]);
+    expect(precacheUrls.length).toBeGreaterThan(0);
+    expect(new Set(precacheUrls).size).toBe(precacheUrls.length);
+
     await page.waitForFunction(async () => {
       if (!('serviceWorker' in navigator)) return false;
       const reg = await navigator.serviceWorker.ready;
       return Boolean(reg.active);
     });
 
-    const manifestResponse = await page.request.get('/manifest.webmanifest');
+    // Verify manifest Play Store association, split icons, and share_target config.
+    const manifestResponse = await page.request.get('./manifest.webmanifest');
     expect(manifestResponse.ok()).toBe(true);
-    const manifest = (await manifestResponse.json()) as {
-      display: string;
-      prefer_related_applications: boolean;
-      related_applications: Array<{ platform: string; url: string; id: string }>;
-      icons: Array<{ sizes: string }>;
-      share_target?: { params?: { files?: Array<{ accept: string[] }> } };
-    };
-
-    expect(manifest.display).toBe('standalone');
-    expect(manifest.prefer_related_applications).toBe(true);
-    expect(manifest.related_applications).toContainEqual({
-      platform: 'play',
-      url: 'https://play.google.com/store/apps/details?id=dev.mowery.cliploop',
-      id: 'dev.mowery.cliploop',
-    });
-    expect(manifest.icons.map((icon) => icon.sizes)).toEqual(
-      expect.arrayContaining(['192x192', '512x512']),
-    );
-    expect(manifest.share_target?.params?.files?.[0]?.accept).toContain('video/*');
+    const manifestRaw: unknown = await manifestResponse.json();
+    expect(isObjectRecord(manifestRaw)).toBe(true);
+    if (isObjectRecord(manifestRaw)) {
+      expect(manifestRaw.display).toBe('standalone');
+      expect(manifestRaw.prefer_related_applications).toBe(true);
+      expect(manifestRaw.related_applications).toContainEqual({
+        platform: 'play',
+        url: 'https://play.google.com/store/apps/details?id=dev.mowery.cliploop',
+        id: 'dev.mowery.cliploop',
+      });
+      expect(manifestRaw.icons).toEqual([
+        { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      ]);
+      expect(isObjectRecord(manifestRaw.share_target)).toBe(true);
+      if (isObjectRecord(manifestRaw.share_target)) {
+        expect(manifestRaw.share_target.action).toBe('./share-target');
+        expect(manifestRaw.share_target.method).toBe('POST');
+      }
+    }
     await expect(page.getByText(/Google Play/i)).toHaveCount(0);
 
-    // Go completely offline, reload from Service Worker cache, and convert a clip to GIF.
+    // Verify direct navigation to license .txt files returns real text, not index.html.
+    const gplResp = await page.goto('./licenses/gpl_v3.txt');
+    expect(gplResp?.ok()).toBe(true);
+    expect(await gplResp?.text()).toContain('GNU GENERAL PUBLIC LICENSE');
+
+    const workboxResp = await page.goto('./licenses/WORKBOX-MIT.txt');
+    expect(workboxResp?.ok()).toBe(true);
+    expect(await workboxResp?.text()).toContain('Google LLC');
+
+    // Navigate back to app root and verify POST share_target handoff (online & offline).
+    await page.goto('./');
+    const sharedVideoBytes = await createSyntheticVideoBuffer(page, {
+      width: 480,
+      height: 360,
+      durationMs: 700,
+    });
+
     await context.setOffline(true);
     await page.reload();
     await expect(page.getByTestId('offline_badge')).toHaveText('Offline Mode');
 
-    await uploadSyntheticVideo(page, { width: 480, height: 360, durationMs: 700 });
+    // Submit a multipart/form-data POST to ./share-target while completely offline!
+    await page.evaluate((rawBytes) => {
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = './share-target';
+      form.enctype = 'multipart/form-data';
+
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.name = 'video';
+      const dt = new DataTransfer();
+      dt.items.add(
+        new File([new Uint8Array(rawBytes)], 'shared-from-android.webm', { type: 'video/webm' }),
+      );
+      input.files = dt.files;
+
+      form.append(input);
+      document.body.append(form);
+      form.submit();
+    }, Array.from(sharedVideoBytes));
+
+    await expect(page.getByTestId('convert_button')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('shared-from-android.webm')).toBeVisible();
+
     await page.getByTestId('convert_button').click();
     await expect(page.getByRole('heading', { name: 'GIF Ready' })).toBeVisible({ timeout: 30_000 });
 
     const downloadPromise = page.waitForEvent('download');
     await page.getByTestId('save_button').click();
     const download = await downloadPromise;
-    const filePath = await download.path();
-    const downloadedBytes = await readFile(filePath!);
+    const downloadedBytes = await readDownloadBytes(download);
     expect(downloadedBytes.subarray(0, 6).toString('ascii')).toBe('GIF89a');
 
     await context.setOffline(false);

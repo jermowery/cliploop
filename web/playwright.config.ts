@@ -10,7 +10,7 @@ export default defineConfig({
   workers: 1,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : [['list']],
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: 'http://127.0.0.1:4173/cliploop/app/',
     trace: 'on-first-retry',
     acceptDownloads: true,
     launchOptions: process.env.CI ? { args: ['--no-sandbox'] } : {},
@@ -22,8 +22,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'bun run preview --host 127.0.0.1 --port 4173 --strictPort',
-    url: 'http://127.0.0.1:4173/',
+    command: 'bunx vite preview --base /cliploop/app/ --host 127.0.0.1 --port 4173 --strictPort',
+    url: 'http://127.0.0.1:4173/cliploop/app/',
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
   },
