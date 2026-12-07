@@ -89,3 +89,30 @@ GitHub Actions (`release.yml`) automatically:
 3. Builds & signs the release `.apk` and `.aab` with ProGuard/R8 mapping and native debug symbols zip.
 4. Publishes a GitHub Release with SHA-256 checksums.
 5. Uploads the `.aab`, `mapping.txt`, native debug symbols (embedded or `native-debug-symbols.zip`), and `fastlane/metadata/android` to Google Play (`production` track by default, or select `internal` / `alpha` / `beta` via **Actions -> Release -> Run workflow**).
+
+## 5. Digital Asset Links (Android App Links & PWA Association)
+
+Because ClipLoop's web app lives under `https://mowery.dev/cliploop/app/` while the Digital Asset Links file must live at the **domain root**, publish the following JSON at `https://mowery.dev/.well-known/assetlinks.json` (in the root `mowery.dev` site repository, with `Content-Type: application/json`):
+
+```json
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "dev.mowery.cliploop",
+      "sha256_cert_fingerprints": [
+        "<PLAY_APP_SIGNING_SHA256_FINGERPRINT>"
+      ]
+    }
+  }
+]
+```
+
+Replace `<PLAY_APP_SIGNING_SHA256_FINGERPRINT>` with the uppercase colon-separated SHA-256 certificate fingerprint from **Google Play Console -> Release -> Setup -> App signing** (not the upload key). You can verify the live file and domain verification status with:
+
+```bash
+curl -sS https://mowery.dev/.well-known/assetlinks.json
+```
+
+Once published alongside an Android release containing `asset_statements` and `android:autoVerify="true"`, confirm the domain link shows verified under **Google Play Console -> Grow -> Deep links**.

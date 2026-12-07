@@ -5,7 +5,7 @@ import type { ClipLoopCore } from '../wasm/wasmBridge';
 import type { WorkerJobHandle } from '../worker/encoderClient';
 import type { EncodedAudioResult } from './audioEncoder';
 import { selectVp9CodecString } from './capabilities';
-import type { VideoFrameCapturer } from './videoFrameCapture';
+import { HARDWARE_READBACK_BLOCKED_MESSAGE, type VideoFrameCapturer } from './videoFrameCapture';
 import { seekVideo, throwIfAborted, type SeekableVideo } from './videoSeek';
 
 export type MuxableChunk =
@@ -170,6 +170,7 @@ export async function encodeAndMuxWebm(params: EncodeWebmParams): Promise<void> 
 
     const startUs = timestampsUs[0] ?? 0;
     const frameDurationUs = Math.round(1_000_000 / Math.max(1, settings.fps));
+    let anyOpaqueFrame = totalFrames === 0;
 
     for (let i = 0; i < totalFrames; i++) {
       throwIfAborted(signal);
@@ -178,9 +179,11 @@ export async function encodeAndMuxWebm(params: EncodeWebmParams): Promise<void> 
       const tsUs = timestampsUs[i] ?? 0;
       await seekVideo(video, tsUs / 1_000_000, signal);
       if (capturer && video instanceof HTMLVideoElement && canvas instanceof HTMLCanvasElement) {
-        await capturer.drawToCanvas(video, canvas, ctx);
+        const stats = await capturer.drawToCanvas(video, canvas, ctx);
+        if (stats.hasOpaquePixels) anyOpaqueFrame = true;
       } else {
         ctx.drawImage(video, 0, 0, estimate.width, estimate.height);
+        anyOpaqueFrame = true;
       }
 
       const relativeUs = Math.max(0, Math.round(tsUs - startUs));
@@ -211,6 +214,9 @@ export async function encodeAndMuxWebm(params: EncodeWebmParams): Promise<void> 
     }
 
     throwIfAborted(signal);
+    if (!anyOpaqueFrame) {
+      throw new Error(HARDWARE_READBACK_BLOCKED_MESSAGE);
+    }
     await videoEncoder.flush();
     throwIfAborted(signal);
     if (encoderError) throw encoderError;

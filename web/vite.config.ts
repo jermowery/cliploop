@@ -31,13 +31,18 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
       },
       manifest: {
+        id: './',
         name: 'ClipLoop',
         short_name: 'ClipLoop',
         description:
           'Convert any video clip into an Animated GIF, Animated WebP, or WebM right on your device — 100% offline, zero ads, zero telemetry.',
+        categories: ['utilities', 'photo', 'multimedia'],
         start_url: './',
         scope: './',
         display: 'standalone',
+        launch_handler: {
+          client_mode: 'navigate-existing',
+        },
         background_color: '#f7f9fd',
         theme_color: '#00506e',
         prefer_related_applications: true,
@@ -46,6 +51,14 @@ export default defineConfig({
             platform: 'play',
             url: 'https://play.google.com/store/apps/details?id=dev.mowery.cliploop',
             id: 'dev.mowery.cliploop',
+          },
+        ],
+        file_handlers: [
+          {
+            action: './',
+            accept: {
+              'video/*': ['.mp4', '.webm', '.mov', '.mkv', '.m4v', '.3gp'],
+            },
           },
         ],
         icons: [

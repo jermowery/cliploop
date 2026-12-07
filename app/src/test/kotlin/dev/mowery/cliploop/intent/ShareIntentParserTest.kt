@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import dev.mowery.cliploop.MainActivity
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -166,5 +167,45 @@ class ShareIntentParserTest {
                 it.activityInfo.name == mainActivityName
             }
         )
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun manifestAppLinkAndAssetStatements_linkWebOriginWithoutHandlingUrlAsVideo() {
+        val pm = app.packageManager
+        val mainActivityName = MainActivity::class.java.name
+
+        val appLinkIntent =
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://mowery.dev/cliploop/app/")).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+            }
+        assertTrue(
+            pm.queryIntentActivities(appLinkIntent, PackageManager.MATCH_DEFAULT_ONLY).any {
+                it.activityInfo.name == mainActivityName
+            }
+        )
+        assertNull(ShareIntentParser.extractSharedVideoUri(appLinkIntent, resolver))
+
+        val landingPageIntent =
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://mowery.dev/cliploop/")).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+            }
+        assertFalse(
+            pm.queryIntentActivities(landingPageIntent, PackageManager.MATCH_DEFAULT_ONLY).any {
+                it.activityInfo.name == mainActivityName
+            }
+        )
+
+        val appInfo = pm.getApplicationInfo(app.packageName, PackageManager.GET_META_DATA)
+        val statementsResId = appInfo.metaData.getInt("asset_statements")
+        assertTrue("Expected asset_statements metadata resource", statementsResId != 0)
+        val statements = JSONArray(app.getString(statementsResId))
+        assertEquals(1, statements.length())
+        val entry = statements.getJSONObject(0)
+        val relations = entry.getJSONArray("relation")
+        assertEquals("delegate_permission/common.handle_all_urls", relations.getString(0))
+        val target = entry.getJSONObject("target")
+        assertEquals("web", target.getString("namespace"))
+        assertEquals("https://mowery.dev", target.getString("site"))
     }
 }

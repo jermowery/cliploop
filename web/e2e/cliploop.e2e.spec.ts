@@ -446,135 +446,281 @@ test.describe('ClipLoop PWA E2E', () => {
     await context.setOffline(false);
   });
 
-  test('webglFallback_capturesUprightNonBlackGifAndWebpWhenCanvas2dVideoReadbackFails', async ({
-    page,
-  }) => {
-    // Simulate Firefox for Android (GeckoView) SurfaceTextureImage::GetAsSourceSurface bug
-    // where CanvasRenderingContext2D.drawImage(HTMLVideoElement) writes zeroed black pixels.
+  test('videoFrameCopyToFallback_capturesUprightWhenCanvas2dAndWebGlFail', async ({ page }) => {
+    // Force VideoFrame.copyTo() readback by blocking Canvas2D.drawImage(video OR VideoFrame)
+    // and disabling createImageBitmap, while spying on VideoFrame.prototype.copyTo.
     await page.addInitScript(() => {
-      const desc = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'drawImage');
-      const origFn = desc?.value;
-      if (typeof origFn !== 'function') return;
-      Object.defineProperty(CanvasRenderingContext2D.prototype, 'drawImage', {
+      const drawDesc = Object.getOwnPropertyDescriptor(
+        CanvasRenderingContext2D.prototype,
+        'drawImage',
+      );
+      const origDraw = drawDesc?.value;
+      if (typeof origDraw === 'function') {
+        Object.defineProperty(CanvasRenderingContext2D.prototype, 'drawImage', {
+          configurable: true,
+          writable: true,
+          value: function drawImageShim(
+            this: CanvasRenderingContext2D,
+            source: CanvasImageSource,
+            ...rest: number[]
+          ): void {
+            if (
+              source instanceof HTMLVideoElement ||
+              (typeof VideoFrame !== 'undefined' && source instanceof VideoFrame)
+            ) {
+              return;
+            }
+            Reflect.apply(origDraw, this, [source, ...rest]);
+          },
+        });
+      }
+
+      if (typeof VideoFrame !== 'undefined') {
+        const copyDesc = Object.getOwnPropertyDescriptor(VideoFrame.prototype, 'copyTo');
+        const origCopyTo = copyDesc?.value;
+        if (typeof origCopyTo === 'function') {
+          Reflect.set(globalThis, '__vfCopyToCalls', 0);
+          Object.defineProperty(VideoFrame.prototype, 'copyTo', {
+            configurable: true,
+            writable: true,
+            value: function copyToSpy(this: VideoFrame, ...args: unknown[]): unknown {
+              const prev = Reflect.get(globalThis, '__vfCopyToCalls');
+              Reflect.set(globalThis, '__vfCopyToCalls', typeof prev === 'number' ? prev + 1 : 1);
+              return Reflect.apply(origCopyTo, this, args);
+            },
+          });
+        }
+      }
+
+      Object.defineProperty(globalThis, 'createImageBitmap', {
         configurable: true,
         writable: true,
-        value: function drawImageShim(
-          this: CanvasRenderingContext2D,
-          source: CanvasImageSource,
-          ...rest: number[]
-        ): void {
-          if (source instanceof HTMLVideoElement) {
-            return;
-          }
-          Reflect.apply(origFn, this, [source, ...rest]);
+        value: async () => {
+          throw new Error('ImageBitmap disabled');
         },
       });
     });
 
-    await page.goto('./');
+    await verifySplitVideoOrientation(page);
+    const copyToCalls = await page.evaluate(() => Reflect.get(globalThis, '__vfCopyToCalls'));
+    expect(typeof copyToCalls === 'number' ? copyToCalls : 0).toBeGreaterThan(0);
+  });
 
-    // Synthesize a top-red / bottom-blue video so any vertical flip bug fails immediately.
-    const splitVideoBytes = await page.evaluate(async () => {
-      const width = 320;
-      const height = 240;
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('2D context unavailable');
+  test('webglSolidPurpleRejection_surfacesHardwareBlockedErrorInsteadOfPurpleOutput', async ({
+    page,
+  }) => {
+    // Simulate broken Android hardware readback where 2D paints [0,0,0,0], VideoFrame & ImageBitmap
+    // are unavailable, and WebGL texImage2D paints solid purple (Mozilla Bug 1884282).
+    await page.addInitScript(() => {
+      let purpleCalls = 0;
 
-      const stream = canvas.captureStream(15);
-      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunks.push(ev.data);
-      };
-      const stopped = new Promise<void>((resolve) => {
-        recorder.onstop = () => resolve();
+      const drawDesc = Object.getOwnPropertyDescriptor(
+        CanvasRenderingContext2D.prototype,
+        'drawImage',
+      );
+      const origDraw = drawDesc?.value;
+      if (typeof origDraw === 'function') {
+        Object.defineProperty(CanvasRenderingContext2D.prototype, 'drawImage', {
+          configurable: true,
+          writable: true,
+          value: function drawImageShim(
+            this: CanvasRenderingContext2D,
+            source: CanvasImageSource,
+            ...rest: number[]
+          ): void {
+            if (source instanceof HTMLVideoElement) return;
+            Reflect.apply(origDraw, this, [source, ...rest]);
+          },
+        });
+      }
+
+      Reflect.deleteProperty(globalThis, 'VideoFrame');
+      Object.defineProperty(globalThis, 'createImageBitmap', {
+        configurable: true,
+        writable: true,
+        value: async () => {
+          throw new Error('ImageBitmap disabled');
+        },
       });
 
-      recorder.start(100);
-      for (let f = 0; f < 10; f++) {
-        ctx.fillStyle = '#ff2020';
-        ctx.fillRect(0, 0, width, height / 2);
-        ctx.fillStyle = '#2040ff';
-        ctx.fillRect(0, height / 2, width, height / 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect((f * 24) % 240, 20, 40, 40);
-        await new Promise((r) => setTimeout(r, 50));
+      const drawArraysDesc = Object.getOwnPropertyDescriptor(
+        WebGLRenderingContext.prototype,
+        'drawArrays',
+      );
+      if (drawArraysDesc) {
+        Object.defineProperty(WebGLRenderingContext.prototype, 'drawArrays', {
+          configurable: true,
+          writable: true,
+          value: function drawSolidPurple(this: WebGLRenderingContext): void {
+            purpleCalls++;
+            Reflect.set(globalThis, '__webglPurpleCalls', purpleCalls);
+            this.clearColor(1, 0, 1, 1);
+            this.clear(this.COLOR_BUFFER_BIT);
+          },
+        });
       }
-      recorder.stop();
-      await stopped;
-      stream.getTracks().forEach((t) => t.stop());
-
-      const blob = new Blob(chunks, { type: 'video/webm' });
-      return Array.from(new Uint8Array(await blob.arrayBuffer()));
     });
 
+    await page.goto('./');
+    const splitVideoBytes = await synthesizeSplitVideo(page);
     await page.getByTestId('video_file_input').setInputFiles({
-      name: 'split-orientation.webm',
+      name: 'blocked-purple.webm',
       mimeType: 'video/webm',
       buffer: Buffer.from(splitVideoBytes),
     });
     await expect(page.getByTestId('convert_button')).toBeVisible({ timeout: 15_000 });
+    // Solid-purple thumbnail must be suppressed in favor of placeholder rather than shown to the user.
+    await expect(page.locator('.thumb-img')).toHaveCount(0);
 
-    const sampleSplitPreview = async (selector: string) =>
-      page.evaluate(async (sel) => {
-        const img = document.querySelector<HTMLImageElement>(sel);
-        if (!img) return null;
-        if (!img.complete) {
-          await new Promise<void>((resolve) => {
-            img.addEventListener('load', () => resolve(), { once: true });
-          });
-        }
-        const c = document.createElement('canvas');
-        c.width = img.naturalWidth;
-        c.height = img.naturalHeight;
-        const ctx = c.getContext('2d');
-        if (!ctx) return null;
-        ctx.drawImage(img, 0, 0);
-        const topPixel = ctx.getImageData(
-          Math.floor(c.width / 2),
-          Math.floor(c.height * 0.25),
-          1,
-          1,
-        ).data;
-        const bottomPixel = ctx.getImageData(
-          Math.floor(c.width / 2),
-          Math.floor(c.height * 0.75),
-          1,
-          1,
-        ).data;
-        return {
-          width: c.width,
-          height: c.height,
-          topRedDominant: (topPixel[0] ?? 0) > (topPixel[2] ?? 0) + 50,
-          bottomBlueDominant: (bottomPixel[2] ?? 0) > (bottomPixel[0] ?? 0) + 50,
-        };
-      }, selector);
-
-    // Editor thumbnail must recover via WebGL with upright orientation.
-    const thumbOrientation = await sampleSplitPreview('.thumb-img');
-    expect(thumbOrientation?.topRedDominant).toBe(true);
-    expect(thumbOrientation?.bottomBlueDominant).toBe(true);
-
-    // GIF via WebGL texImage2D + unflipped readPixels must be non-black and upright.
     await page.getByTestId('convert_button').click();
-    await expect(page.getByRole('heading', { name: 'GIF Ready' })).toBeVisible({ timeout: 30_000 });
-    const gifOrientation = await sampleSplitPreview('[data-testid="result_image_preview"]');
-    expect(gifOrientation?.topRedDominant).toBe(true);
-    expect(gifOrientation?.bottomBlueDominant).toBe(true);
+    await expect(page.getByTestId('error_banner')).toContainText(
+      'This browser blocked reading video frames from the hardware decoder.',
+      { timeout: 20_000 },
+    );
+    const purpleCalls = await page.evaluate(() => Reflect.get(globalThis, '__webglPurpleCalls'));
+    expect(typeof purpleCalls === 'number' ? purpleCalls : 0).toBeGreaterThan(0);
+  });
 
-    // WebP via WebGL texImage2D + flipped u_flipY + toBlob must be non-black and upright.
-    await page.getByTestId('edit_settings_button').click();
-    await page.getByTestId('confirm_discard_button').click();
-    await page.getByTestId('format_WEBP').click();
-    await page.getByTestId('convert_button').click();
-    await expect(page.getByRole('heading', { name: 'WebP Ready' })).toBeVisible({
-      timeout: 30_000,
+  test('webglFallback_capturesUprightNonBlackGifAndWebpWhenCanvas2dVideoReadbackFails', async ({
+    page,
+  }) => {
+    // Verify WebGL texImage2D fallback directly when 2D/VideoFrame/ImageBitmap are unavailable.
+    await page.addInitScript(() => {
+      const desc = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'drawImage');
+      const origFn = desc?.value;
+      if (typeof origFn === 'function') {
+        Object.defineProperty(CanvasRenderingContext2D.prototype, 'drawImage', {
+          configurable: true,
+          writable: true,
+          value: function drawImageShim(
+            this: CanvasRenderingContext2D,
+            source: CanvasImageSource,
+            ...rest: number[]
+          ): void {
+            if (source instanceof HTMLVideoElement) {
+              return;
+            }
+            Reflect.apply(origFn, this, [source, ...rest]);
+          },
+        });
+      }
+      Reflect.deleteProperty(globalThis, 'VideoFrame');
+      Object.defineProperty(globalThis, 'createImageBitmap', {
+        configurable: true,
+        writable: true,
+        value: async () => {
+          throw new Error('ImageBitmap disabled');
+        },
+      });
     });
-    const webpOrientation = await sampleSplitPreview('[data-testid="result_image_preview"]');
-    expect(webpOrientation?.topRedDominant).toBe(true);
-    expect(webpOrientation?.bottomBlueDominant).toBe(true);
+
+    await verifySplitVideoOrientation(page);
   });
 });
+
+async function synthesizeSplitVideo(page: Page): Promise<number[]> {
+  return page.evaluate(async () => {
+    const width = 320;
+    const height = 240;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('2D context unavailable');
+
+    const stream = canvas.captureStream(15);
+    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = (ev) => {
+      if (ev.data.size > 0) chunks.push(ev.data);
+    };
+    const stopped = new Promise<void>((resolve) => {
+      recorder.onstop = () => resolve();
+    });
+
+    recorder.start(100);
+    for (let f = 0; f < 10; f++) {
+      ctx.fillStyle = '#ff2020';
+      ctx.fillRect(0, 0, width, height / 2);
+      ctx.fillStyle = '#2040ff';
+      ctx.fillRect(0, height / 2, width, height / 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect((f * 24) % 240, 20, 40, 40);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    recorder.stop();
+    await stopped;
+    stream.getTracks().forEach((t) => t.stop());
+
+    const blob = new Blob(chunks, { type: 'video/webm' });
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+}
+
+async function verifySplitVideoOrientation(page: Page): Promise<void> {
+  await page.goto('./');
+  const splitVideoBytes = await synthesizeSplitVideo(page);
+
+  await page.getByTestId('video_file_input').setInputFiles({
+    name: 'split-orientation.webm',
+    mimeType: 'video/webm',
+    buffer: Buffer.from(splitVideoBytes),
+  });
+  await expect(page.getByTestId('convert_button')).toBeVisible({ timeout: 15_000 });
+
+  const sampleSplitPreview = async (selector: string) =>
+    page.evaluate(async (sel) => {
+      const img = document.querySelector<HTMLImageElement>(sel);
+      if (!img) return null;
+      if (!img.complete) {
+        await new Promise<void>((resolve) => {
+          img.addEventListener('load', () => resolve(), { once: true });
+        });
+      }
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const ctx = c.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(img, 0, 0);
+      const topPixel = ctx.getImageData(
+        Math.floor(c.width / 2),
+        Math.floor(c.height * 0.25),
+        1,
+        1,
+      ).data;
+      const bottomPixel = ctx.getImageData(
+        Math.floor(c.width / 2),
+        Math.floor(c.height * 0.75),
+        1,
+        1,
+      ).data;
+      return {
+        width: c.width,
+        height: c.height,
+        topRedDominant: (topPixel[0] ?? 0) > (topPixel[2] ?? 0) + 50,
+        bottomBlueDominant: (bottomPixel[2] ?? 0) > (bottomPixel[0] ?? 0) + 50,
+      };
+    }, selector);
+
+  const thumbOrientation = await sampleSplitPreview('.thumb-img');
+  expect(thumbOrientation?.topRedDominant).toBe(true);
+  expect(thumbOrientation?.bottomBlueDominant).toBe(true);
+
+  await page.getByTestId('convert_button').click();
+  await expect(page.getByRole('heading', { name: 'GIF Ready' })).toBeVisible({ timeout: 30_000 });
+  const gifOrientation = await sampleSplitPreview('[data-testid="result_image_preview"]');
+  expect(gifOrientation?.topRedDominant).toBe(true);
+  expect(gifOrientation?.bottomBlueDominant).toBe(true);
+
+  await page.getByTestId('edit_settings_button').click();
+  await page.getByTestId('confirm_discard_button').click();
+  await page.getByTestId('format_WEBP').click();
+  await page.getByTestId('convert_button').click();
+  await expect(page.getByRole('heading', { name: 'WebP Ready' })).toBeVisible({
+    timeout: 30_000,
+  });
+  const webpOrientation = await sampleSplitPreview('[data-testid="result_image_preview"]');
+  expect(webpOrientation?.topRedDominant).toBe(true);
+  expect(webpOrientation?.bottomBlueDominant).toBe(true);
+}

@@ -219,4 +219,5 @@
     <string name="action_show_progress_notification">Show progress notification (optional)</string>
     <string name="notification_permission_declined_note">Notifications are off. Your video is still converting and you can return to this screen anytime.</string>
     <string name="notification_conversion_complete_body">Your %1$s loop is ready to preview and save.</string>
+    <string name="asset_statements" translatable="false">[{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://mowery.dev\" } }]</string>
 </resources>

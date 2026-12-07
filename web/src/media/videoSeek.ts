@@ -23,6 +23,8 @@ export interface SeekableVideo {
     listener: EventListenerOrEventListenerObject,
     options?: boolean | EventListenerOptions,
   ): void;
+  requestVideoFrameCallback?: (callback: () => void) => number;
+  cancelVideoFrameCallback?: (handle: number) => void;
 }
 
 export interface VideoAudioHints {
@@ -45,9 +47,9 @@ export function throwIfAborted(signal?: AbortSignal): void {
 }
 
 /**
- * Mounts a composited 1×1 hidden `<video>` element into `document.body` before assigning `src`.
- * Mobile browsers (notably Firefox for Android / GeckoView) often keep detached `<video>` decoders
- * uncomposited so frame readbacks produce solid black pixels.
+ * Mounts an un-occluded composited 16×16 `<video>` element in `document.body` before assigning `src`.
+ * Mobile browsers (notably Firefox for Android / GeckoView) suspend decoding on occluded (`z-index: -1`)
+ * or 1×1 culled videos, causing solid black or uninitialized frame readbacks.
  */
 export function createHiddenVideoElement(objectUrl: string): HiddenVideoHandle {
   const video = document.createElement('video') as VideoElementWithAudioHints;
@@ -61,11 +63,11 @@ export function createHiddenVideoElement(objectUrl: string): HiddenVideoHandle {
   video.style.position = 'fixed';
   video.style.left = '0';
   video.style.top = '0';
-  video.style.width = '1px';
-  video.style.height = '1px';
-  video.style.opacity = '0.001';
+  video.style.width = '16px';
+  video.style.height = '16px';
+  video.style.opacity = '0.01';
   video.style.pointerEvents = 'none';
-  video.style.zIndex = '-1';
+  video.style.zIndex = '1';
 
   if (document.body) {
     document.body.append(video);
@@ -140,10 +142,10 @@ export function waitForVideoEvent(
 }
 
 /**
- * Waits one compositor frame (capped at 100 ms) so mobile Gecko commits the decoded surface
- * before Canvas 2D or WebGL `texImage2D` reads from the `<video>` element.
+ * Waits for the browser to commit the decoded frame (`requestVideoFrameCallback` or
+ * `requestAnimationFrame`, capped at 120 ms) before reading pixels from `<video>`.
  */
-export function waitForPresentedFrame(signal?: AbortSignal): Promise<void> {
+export function waitForPresentedFrame(video: SeekableVideo, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new DOMException('Conversion cancelled', 'AbortError'));
@@ -152,9 +154,13 @@ export function waitForPresentedFrame(signal?: AbortSignal): Promise<void> {
 
     let settled = false;
     let rafId: number | null = null;
+    let vfcId: number | null = null;
 
     const cleanup = () => {
       window.clearTimeout(fallbackTimer);
+      if (vfcId !== null && typeof video.cancelVideoFrameCallback === 'function') {
+        video.cancelVideoFrameCallback(vfcId);
+      }
       if (rafId !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(rafId);
       }
@@ -175,9 +181,12 @@ export function waitForPresentedFrame(signal?: AbortSignal): Promise<void> {
       reject(new DOMException('Conversion cancelled', 'AbortError'));
     };
 
-    const fallbackTimer = window.setTimeout(finish, 100);
+    const fallbackTimer = window.setTimeout(finish, 120);
     signal?.addEventListener('abort', onAbort, { once: true });
-    if (typeof requestAnimationFrame === 'function') {
+    if (!settled && typeof video.requestVideoFrameCallback === 'function') {
+      vfcId = video.requestVideoFrameCallback(finish);
+    }
+    if (!settled && typeof requestAnimationFrame === 'function') {
       rafId = requestAnimationFrame(finish);
     }
   });
@@ -187,27 +196,71 @@ async function primeVideoForDecode(video: HTMLVideoElement, signal?: AbortSignal
   throwIfAborted(signal);
   let timeoutId: number | null = null;
   let onAbort: (() => void) | null = null;
-  try {
-    const playPromise = Promise.resolve(video.play()).catch(() => undefined);
-    const waitOrAbort = new Promise<void>((resolve, reject) => {
-      timeoutId = window.setTimeout(resolve, 250);
+  let vfcId: number | null = null;
+  let vfcFired = false;
+  let vfcResolver: (() => void) | null = null;
+
+  if (typeof video.requestVideoFrameCallback === 'function') {
+    vfcId = video.requestVideoFrameCallback(() => {
+      vfcFired = true;
+      vfcId = null;
+      vfcResolver?.();
+    });
+  }
+
+  const createWaitOrAbort = (ms: number): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException('Conversion cancelled', 'AbortError'));
+        return;
+      }
+      timeoutId = window.setTimeout(resolve, ms);
       if (signal) {
         onAbort = () => reject(new DOMException('Conversion cancelled', 'AbortError'));
         signal.addEventListener('abort', onAbort, { once: true });
       }
     });
-    await Promise.race([playPromise, waitOrAbort]);
+
+  const clearWait = (): void => {
+    if (timeoutId !== null) {
+      window.clearTimeout(timeoutId);
+      timeoutId = null;
+    }
+    if (onAbort && signal) {
+      signal.removeEventListener('abort', onAbort);
+      onAbort = null;
+    }
+  };
+
+  try {
+    let playRejected = false;
+    await Promise.race([
+      Promise.resolve(video.play()).catch(() => {
+        playRejected = true;
+      }),
+      createWaitOrAbort(350),
+    ]);
+    clearWait();
+
+    if (!playRejected && !vfcFired && vfcId !== null) {
+      // Wait for MediaCodec to deliver at least one decoded frame to its SurfaceTexture.
+      await Promise.race([
+        new Promise<void>((resolve) => {
+          vfcResolver = resolve;
+        }),
+        createWaitOrAbort(350),
+      ]);
+    }
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;
     }
     // Ignore autoplay denials cleanly.
   } finally {
-    if (timeoutId !== null) {
-      window.clearTimeout(timeoutId);
-    }
-    if (onAbort && signal) {
-      signal.removeEventListener('abort', onAbort);
+    clearWait();
+    vfcResolver = null;
+    if (vfcId !== null && typeof video.cancelVideoFrameCallback === 'function') {
+      video.cancelVideoFrameCallback(vfcId);
     }
     try {
       video.pause();
@@ -251,7 +304,7 @@ export async function ensureVideoReadyForSeek(
       window.clearTimeout(kickTimer);
     }
   }
-  await waitForPresentedFrame(signal);
+  await waitForPresentedFrame(video, signal);
 }
 
 export async function seekVideo(
@@ -276,7 +329,7 @@ export async function seekVideo(
   if (video.readyState < 2) {
     await waitForVideoEvent(video, 'canplay', signal, 2_000).catch(() => undefined);
   }
-  await waitForPresentedFrame(signal);
+  await waitForPresentedFrame(video, signal);
 }
 
 export function probeHasAudio(video: VideoAudioHints): {
@@ -320,7 +373,7 @@ export async function inspectVideoFile(file: File): Promise<InspectedVideo> {
     const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1;
     const thumbWidth = Math.max(1, Math.round(video.videoWidth * scale));
     const thumbHeight = Math.max(1, Math.round(video.videoHeight * scale));
-    capturer = createVideoFrameCapturer(thumbWidth, thumbHeight, false, { totalFrames: 2 });
+    capturer = createVideoFrameCapturer(thumbWidth, thumbHeight, false);
 
     let previewThumbnailUrl: string | null = null;
     try {

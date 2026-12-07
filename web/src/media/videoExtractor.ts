@@ -148,7 +148,6 @@ export async function convertVideoInBrowser(params: ConvertVideoParams): Promise
     estimate.width,
     estimate.height,
     settings.format === 'GIF',
-    { totalFrames },
   );
 
   let webmCanvas: HTMLCanvasElement | null = null;

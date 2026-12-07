@@ -13,6 +13,36 @@ import { mountClipLoopApp } from './ui/renderApp';
 import { loadWasmCore } from './wasm/wasmBridge';
 import { EncoderWorkerClient } from './worker/encoderClient';
 
+interface LaunchFileHandle {
+  getFile(): Promise<File>;
+}
+
+interface LaunchParams {
+  files: ReadonlyArray<LaunchFileHandle>;
+}
+
+interface LaunchQueue {
+  setConsumer(consumer: (launchParams: LaunchParams) => void): void;
+}
+
+function registerFileLaunchHandler(controller: AppController): void {
+  const win = window as Window & { launchQueue?: LaunchQueue };
+  if (!win.launchQueue) return;
+
+  win.launchQueue.setConsumer((launchParams) => {
+    const firstHandle = launchParams.files[0];
+    if (!firstHandle) return;
+    void (async () => {
+      try {
+        const file = await firstHandle.getFile();
+        await controller.selectVideoFile(file);
+      } catch {
+        // Ignore launch file read errors if handle permission was revoked.
+      }
+    })();
+  });
+}
+
 function downloadConversionResult(result: ConversionResult): void {
   const url = URL.createObjectURL(result.blob);
   const anchor = document.createElement('a');
@@ -99,6 +129,7 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('pagehide', () => workerClient.dispose());
 
   mountClipLoopApp(root, controller);
+  registerFileLaunchHandler(controller);
 
   const sharedFile = await consumePendingSharedVideo();
   if (sharedFile) {
