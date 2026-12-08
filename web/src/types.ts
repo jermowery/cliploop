@@ -12,7 +12,7 @@ export type DiscardConfirmation =
   | 'DISCARD_UNSAVED_RESULT_TO_HOME'
   | 'LEAVE_EDITOR';
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.5.1';
 export const APP_TITLE_VERSION = `ClipLoop ${APP_VERSION}`;
 
 export interface VideoInfo {

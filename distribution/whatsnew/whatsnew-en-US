@@ -1,4 +1,3 @@
-ClipLoop 1.5.0:
-- Added live estimated time remaining during conversion on screen and in the optional progress notification.
-- Added a warning in the editor when high resolution, frame rate, or quality settings may affect playback smoothness.
-- Restored default resolutions per format (480p for GIF, 720p for WebP, 1080p for WebM) for faster exports and smoother playback.
+ClipLoop 1.5.1:
+- Added Android App Links and Digital Asset Links support so links to mowery.dev/cliploop/app can open directly in the ClipLoop Android app.
+- Hardened shared GIF, WebP, and WebM encoding and container bounds checks for improved stability.

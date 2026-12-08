@@ -1,0 +1,3 @@
+ClipLoop 1.5.1:
+- Added Android App Links and Digital Asset Links support so links to mowery.dev/cliploop/app can open directly in the ClipLoop Android app.
+- Hardened shared GIF, WebP, and WebM encoding and container bounds checks for improved stability.
